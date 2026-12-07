@@ -55,6 +55,9 @@ test('produção com PUBLIC_FEATURES=simulador expõe só o simulador e a tela d
   for(const file of ['/simulador.js','/simulador.css','/brand.css','/privacidade','/landing.css','/assets/portico-logo-horizontal-white-transparent.png','/app','/app.js','/auth-ui.js'])assert.equal((await request(file)).status,200,file);
   const root=await request('/');
   assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/simular');
+  const head=await request('/',{method:'HEAD'});
+  assert.equal(head.status,302,'HEAD também redireciona');
+  assert.equal((await request('/simular',{method:'HEAD'})).status,200);
   for(const file of ['/landing.html','/portico-solar','/gotex','/brand.js','/cliente.html','/cliente.js','/portico/diagnostico','/gotex/diagnostico','/portico-diagnostico.js','/.env','/.data/contracts.sqlite','/server.js','/../server.js'])assert.equal((await request(file)).status,404,file);
   assert.equal((await request('/api/leads',{method:'POST',data:{name:'Spam',email:'a@b.co',city:'X',company:'portico'}})).status,404);
   assert.equal((await request('/api/public/diagnostics',{method:'POST',data:{}})).status,404);
@@ -138,15 +141,18 @@ test('backup diário usa a API de backup do SQLite e guarda 14 dias',async t=>{
   assert.equal((await request('/api/public/simulador',{method:'POST',data:simInput})).status,201);
   const backupDir=path.join(dir,'backups');fs.mkdirSync(backupDir);
   const old=path.join(backupDir,'contracts-20260101-031500.sqlite'),recent=path.join(backupDir,'contracts-20261201-031500.sqlite'),other=path.join(backupDir,'notas.txt');
-  for(const file of [old,recent,other])fs.writeFileSync(file,'x');
+  const strayShm=path.join(backupDir,'contracts-20261130-031500.sqlite-shm');
+  for(const file of [old,recent,other,strayShm])fs.writeFileSync(file,'x');
   const now=new Date('2026-12-07T03:15:00Z');
   fs.utimesSync(old,new Date('2026-11-01'),new Date('2026-11-01'));
   fs.utimesSync(recent,new Date('2026-12-01'),new Date('2026-12-01'));
   fs.utimesSync(other,new Date('2026-01-01'),new Date('2026-01-01'));
   const result=await runBackup({dataDir:dir,backupDir,keepDays:14,now});
   assert.ok(fs.existsSync(result.target));
+  assert.ok(!fs.existsSync(result.target+'-wal')&&!fs.existsSync(result.target+'-shm'),'cópia em arquivo único, sem -wal/-shm');
   assert.deepEqual(result.removed,['contracts-20260101-031500.sqlite']);
-  assert.ok(fs.existsSync(recent));assert.ok(fs.existsSync(other),'só apaga arquivos de backup');
+  assert.ok(fs.existsSync(recent));
+  assert.ok(!fs.existsSync(strayShm),'resto -shm sem o arquivo principal é apagado');assert.ok(fs.existsSync(other),'só apaga arquivos de backup');
   const copy=new DatabaseSync(result.target,{readOnly:true});
   try{assert.equal(copy.prepare("SELECT count(*) AS n FROM leads WHERE source='simulador'").get().n,1);}finally{copy.close();}
   await assert.rejects(runBackup({dataDir:path.join(dir,'nada'),backupDir}),/não encontrado/);

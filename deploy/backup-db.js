@@ -27,15 +27,26 @@ async function runBackup({dataDir,backupDir,keepDays=14,now=new Date()}){
   const db=new DatabaseSync(source,{readOnly:true});
   try{await backup(db,target);}finally{db.close();}
   fs.chmodSync(target,0o600);
-  // Confere a cópia antes de apagar as antigas.
-  const check=new DatabaseSync(target,{readOnly:true});
+  // A cópia herda o modo WAL do banco original; volta para um arquivo único (sem
+  // -wal/-shm) e confere a integridade antes de apagar as antigas.
+  const check=new DatabaseSync(target);
   try{
+    check.exec('PRAGMA journal_mode=DELETE');
     const result=check.prepare('PRAGMA integrity_check').get();
     if(Object.values(result)[0]!=='ok')throw new Error('Cópia corrompida: '+target);
   }finally{check.close();}
   const limit=now.getTime()-keepDays*86400000,removed=[];
-  for(const file of fs.readdirSync(backupDir)){
-    if(!file.startsWith(PREFIX)||!file.endsWith(SUFFIX))continue;
+  const isBackup=file=>file.startsWith(PREFIX)&&/\.sqlite(-wal|-shm)?$/.test(file);
+  // Cópias feitas por versões anteriores deste script podem ter ficado com -wal/-shm:
+  // consolida cada uma num arquivo único; restos sem o arquivo principal são apagados.
+  for(const file of fs.readdirSync(backupDir).filter(isBackup)){
+    if(!/-(wal|shm)$/.test(file))continue;
+    const full=path.join(backupDir,file),main=full.replace(/-(wal|shm)$/,'');
+    if(!fs.existsSync(full))continue;
+    if(fs.existsSync(main)){const old=new DatabaseSync(main);try{old.exec('PRAGMA journal_mode=DELETE');}finally{old.close();}}
+    if(fs.existsSync(full))fs.rmSync(full);
+  }
+  for(const file of fs.readdirSync(backupDir).filter(isBackup)){
     const full=path.join(backupDir,file);
     if(full!==target&&fs.statSync(full).mtimeMs<limit){fs.rmSync(full);removed.push(file);}
   }

@@ -481,8 +481,9 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
       const assets=['assets/portico-logo-horizontal-color.png','assets/portico-logo-horizontal-white.png','assets/portico-logo-horizontal-white-transparent.png','assets/portico-logo-vertical-color.png','assets/portico-logo-vertical-white.png','assets/portico-logo-vertical-white-transparent.png'];
       const file=route==='/'?'landing.html':route==='/app'?'index.html':route==='/portico/diagnostico'?'portico-diagnostico.html':route==='/gotex/diagnostico'?'gotex-diagnostico.html':route==='/portico-solar'?'portico-solar.html':route==='/gotex'?'gotex.html':route==='/privacidade'?'privacidade.html':route==='/simular'?'simular.html':route.slice(1);
       // Sem o portal, a raiz leva ao simulador (link da bio do Instagram).
-      if(route==='/'&&!features.has('portal')&&req.method==='GET'){res.writeHead(302,{Location:'/simular'});return res.end();}
-      if(req.method!=='GET'||(!files.includes(file)&&!assets.includes(file))||!fileAllowed(file,features))throw fail('Não encontrado.',404);
+      const readMethod=req.method==='GET'||req.method==='HEAD';
+      if(route==='/'&&!features.has('portal')&&readMethod){res.writeHead(302,{Location:'/simular'});return res.end();}
+      if(!readMethod||(!files.includes(file)&&!assets.includes(file))||!fileAllowed(file,features))throw fail('Não encontrado.',404);
       res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':file.endsWith('.png')?'image/png':'text/html; charset=utf-8');
       res.end(fs.readFileSync(path.join(__dirname,file)));
     }catch(error){reply(error.status||400,{error:error.status||error.message?.startsWith('Preencha')?error.message:'Não foi possível concluir a operação. Confira os dados e tente novamente.'});}

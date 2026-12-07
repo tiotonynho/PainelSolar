@@ -60,7 +60,7 @@ echo "==> Reiniciando o serviço"
 systemctl restart solarpro
 
 for attempt in $(seq 1 15); do
-  if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/simular"; then
+  if curl -fs -o /dev/null "http://127.0.0.1:$PORT/simular"; then
     echo "==> Versão $STAMP no ar."
     ls -1dt "$RELEASES"/*/ | tail -n +4 | xargs -r rm -rf
     exit 0

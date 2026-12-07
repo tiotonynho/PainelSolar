@@ -44,7 +44,9 @@ echo "==> Serviços"
 install -m 644 "$HERE/solarpro.service" "$HERE/solarpro-backup.service" "$HERE/solarpro-backup.timer" /etc/systemd/system/
 install -m 755 "$HERE/atualizar.sh" /usr/local/bin/solarpro-atualizar
 systemctl daemon-reload
-systemctl enable solarpro solarpro-backup.timer
+systemctl enable solarpro
+# --now: o timer do backup passa a contar já, sem esperar o próximo reinício.
+systemctl enable --now solarpro-backup.timer
 
 echo "==> Caddy (domínio lido de PUBLIC_URL em /etc/solarpro/solarpro.env)"
 bash "$HERE/configurar-caddy.sh"

@@ -20,8 +20,19 @@ case "$PUBLIC_URL" in https://*) ;; *) echo "Atenção: PUBLIC_URL deveria come�
 TMP=$(mktemp)
 ESCAPED=$(printf '%s' "$TEMPLATE_DOMAIN" | sed 's/[.]/[.]/g')
 sed "s/$ESCAPED/$DOMAIN/g" "$HERE/Caddyfile" > "$TMP"
-caddy validate --adapter caddyfile --config "$TMP" >/dev/null
+chmod 644 "$TMP"
+# A validação abre o arquivo de log: rodar como root criaria o log com dono root e o
+# serviço do Caddy (usuário caddy) não conseguiria escrever nele. Valida como caddy.
+install -d -o caddy -g caddy -m 755 /var/log/caddy
+[ -e /var/log/caddy/solarpro.log ] && chown caddy:caddy /var/log/caddy/solarpro.log
+runuser -u caddy -- caddy validate --adapter caddyfile --config "$TMP" >/dev/null
 install -m 644 "$TMP" /etc/caddy/Caddyfile
 rm -f "$TMP"
-systemctl reload caddy 2>/dev/null || systemctl restart caddy
+if systemctl is-active --quiet caddy; then systemctl reload caddy; else systemctl restart caddy; fi
+sleep 2
+if ! systemctl is-active --quiet caddy; then
+  journalctl -u caddy -n 20 --no-pager
+  echo "O Caddy não iniciou. Veja as mensagens acima."
+  exit 1
+fi
 echo "Caddy configurado para https://$DOMAIN (www.$DOMAIN redireciona para ele)."
