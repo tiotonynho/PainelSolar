@@ -40,7 +40,7 @@ Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
 2. aplica limite por IP (padrão: 8 simulações a cada 15 minutos; acima disso responde 429);
 3. converte a conta em kWh dividindo pela tarifa configurada e dimensiona com o `SolarSizingEngine`;
 4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY, sem imposto sobre o kit) para o custo de kit mínimo e máximo por Wp e acrescenta o imposto por dentro do preço final, com a mesma fórmula do `PricingEngine` para a base `CUSTOMER_PRICE`: imposto = base × t / (1 − t), ou seja, preço = base / (1 − t);
-5. calcula a economia descontando o Fio B (Lei 14.300): da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga Fio B × percentual do ano;
+5. calcula a economia descontando o Fio B (Lei 14.300): da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga o Fio B por kWh (veja "Fio B da Celesc" abaixo);
 6. grava um lead da Pórtico com origem `simulador`, que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
 7. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` com a mensagem pré-preenchida.
 
@@ -59,12 +59,31 @@ Os padrões ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os valores t�
 | Ligação | informada pelo cliente; "Não sei" = bifásica | disponibilidade 30/50/100 kWh da tabela do `SolarSizingEngine` |
 | Lucro / instalação / engenharia | 49% / 23,08% / 12% sobre o kit | formulário comercial (modo LEGACY) |
 | Impostos | 0%, por dentro do preço final | `SIMULADOR_IMPOSTO_PCT`, só no simulador |
-| Fio B cobrado no ano | 60% | Lei 14.300/2022, art. 27 (transição: 15% 2023, 30% 2024, 45% 2025, 60% 2026, 75% 2027, 90% 2028) |
-| Fio B da Celesc (R$/kWh) | **sem padrão** | resolução homologatória ANEEL vigente da Celesc; enquanto vazio, a economia não desconta o Fio B |
+| TUSD B1 residencial | 414,04 R$/MWh sem tributos | ANEEL REH nº 3.602/2026, Tabela 2 |
+| Tarifa B1 sem tributos (TUSD + TE) | 0,75975 R$/kWh | ANEEL REH nº 3.602/2026, Tabela 2 (TE 345,71 R$/MWh) |
+| TUSD compensada (SCEE, GD II) | 75,95% | ANEEL REH nº 3.602/2026, Tabela 4, período de 01/01/2027 a 21/06/2027 |
+| Fio B com tributos | ≈ 0,151 R$/kWh (calculado) | fórmula abaixo |
 | Simultaneidade | 30% | premissa residencial usual, configurável |
 | Custo do kit (só equipamentos) por Wp (mín./máx.) | **sem padrão** | precisa ser configurado |
 
 Enquanto o custo do kit por Wp não for configurado, o simulador mostra dimensionamento e economia, mas não exibe faixa de preço nem payback: a página informa que a faixa será enviada pelo WhatsApp. Não há preço inventado.
+
+### Fio B da Celesc
+
+Fonte: ANEEL, Resolução Homologatória nº 3.602, de 18/08/2026 (Revisão Tarifária Periódica 2026 da Celesc-DIS), vigente de 22/08/2026 a 21/08/2027. PDF publicado pela Celesc: https://www.celesc.com.br/arquivos/geral/RESOLUCAO-HOMOLOGATORIA-N-3.602-DE-18-DE-AGOSTO-DE-2026.pdf
+
+- Tabela 2, B1 convencional residencial, sem tributos: TUSD 414,04 R$/MWh; TE 345,71 R$/MWh (total 0,75975 R$/kWh).
+- Tabela 4, percentuais de TUSD e TE usados no faturamento da energia compensada no SCEE, B1 convencional residencial, GD II: TUSD 80,76% de 22/06/2026 a 31/12/2026 e 75,95% de 01/01/2027 a 21/06/2027; TE 100%.
+
+A parte da TUSD que não é compensada é o custo do Fio B por kWh injetado e compensado. Esse percentual já incorpora a transição da Lei 14.300, por isso não há percentual separado do Fio B: aplicá-lo de novo contaria a transição duas vezes. O padrão usa o percentual de 2027, que é o mais conservador e cobre a maior parte do período de retorno. A tarifa do simulador (1,15 R$/kWh) inclui tributos e a da ANEEL não, então o Fio B recebe o mesmo fator implícito:
+
+```text
+Fio B com tributos = TUSD / 1000 × (1 − TUSD compensada) × (tarifa do simulador ÷ tarifa sem tributos)
+                   = 414,04 / 1000 × (1 − 0,7595) × (1,15 ÷ 0,75975)
+                   ≈ 0,0996 × 1,514 ≈ 0,151 R$/kWh
+```
+
+O código faz a conta a partir dos parâmetros. **Revise os valores a cada reajuste anual da Celesc (próximo em agosto de 2027)** e, ao virar o período da Tabela 4, confira o percentual de TUSD compensada.
 
 Variáveis de ambiente (veja `.env.example`):
 
@@ -72,8 +91,10 @@ Variáveis de ambiente (veja `.env.example`):
 - `SIMULADOR_TARIFA_KWH` — tarifa usada na conversão e na economia (padrão 1,15).
 - `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` — custo do kit (só equipamentos) por Wp, em R$/Wp, para os extremos da faixa. Não inclua lucro, instalação, engenharia nem impostos: o motor de precificação soma esses itens. Configure os dois juntos.
 - `SIMULADOR_IMPOSTO_PCT` — imposto em % aplicado só no simulador (padrão 0), por dentro do preço final: preço = base / (1 − imposto). Não altera a taxa do formulário comercial nem das propostas internas.
-- `SIMULADOR_FIO_B_PCT` — percentual do Fio B cobrado no ano, pela transição da Lei 14.300 (padrão 60, de 2026). Atualize a cada ano.
-- `SIMULADOR_FIO_B_KWH` — componente TUSD Fio B da Celesc em R$/kWh. Sem padrão. Enquanto vazio, a economia não desconta o Fio B e a página avisa isso.
+- `SIMULADOR_TUSD_B1_MWH` — TUSD B1 convencional residencial em R$/MWh, sem tributos (padrão 414,04).
+- `SIMULADOR_TUSD_COMPENSADA_PCT` — percentual da TUSD compensada no SCEE (padrão 75,95).
+- `SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH` — tarifa B1 sem tributos, TUSD + TE (padrão 0,75975).
+- `SIMULADOR_FIO_B_KWH` — opcional: Fio B final em R$/kWh, com tributos, que substitui o cálculo. Use `0` para não descontar o Fio B.
 - `SIMULADOR_SIMULTANEIDADE_PCT` — parte da geração consumida na hora, que não paga Fio B (padrão 30, residencial).
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
 

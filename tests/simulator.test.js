@@ -5,7 +5,8 @@ const PricingEngine=require('../pricing-engine');
 const {SIMULATOR_DEFAULTS}=require('../pricing-config');
 const {createServer}=require('../server');
 
-const priced={SIMULADOR_KIT_CUSTO_WP_MIN:'2,00',SIMULADOR_KIT_CUSTO_WP_MAX:'2,50'};
+// SIMULADOR_FIO_B_KWH=0 isola o cálculo de preço; o Fio B tem testes próprios.
+const priced={SIMULADOR_KIT_CUSTO_WP_MIN:'2,00',SIMULADOR_KIT_CUSTO_WP_MAX:'2,50',SIMULADOR_FIO_B_KWH:'0'};
 const validInput={name:'Ana Silva',phone:'(48) 99999-1111',city:'Palhoça',roofType:'TILE',billAmount:'460',privacyAccepted:true};
 const closeTo=(actual,expected,tolerance=1e-9)=>assert.ok(Math.abs(actual-expected)<=tolerance,`expected ${expected}, got ${actual}`);
 
@@ -162,17 +163,17 @@ test('SIMULADOR_IMPOSTO_PCT incide por dentro do preço final só no simulador',
 
 test('economia desconta o Fio B só da energia injetada e compensada',()=>{
   const config=Simulator.loadSimulatorConfig({...priced,SIMULADOR_FIO_B_KWH:'0,20'});
-  assert.equal(config.fioBChargeRate,0.6);assert.equal(config.simultaneityRate,0.3);assert.equal(config.fioBPerKwh,0.2);
+  assert.equal(config.simultaneityRate,0.3);assert.equal(config.fioBPerKwh,0.2);assert.equal(config.fioBSource,'configured');
   const savings=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},config);
   assert.equal(savings.compensatedKwh,380);
   assert.equal(savings.selfConsumedKwh,120);
   closeTo(savings.injectedCompensatedKwh,260);
-  closeTo(savings.fioBMonthlyCost,260*0.2*0.6);
-  closeTo(savings.monthlySavings,380*1.15-260*0.2*0.6,1e-9);
-  const noFioB=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},Simulator.loadSimulatorConfig({}));
+  closeTo(savings.fioBMonthlyCost,260*0.2);
+  closeTo(savings.monthlySavings,380*1.15-260*0.2,1e-9);
+  const noFioB=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0'}));
   assert.equal(noFioB.fioBApplied,false);closeTo(noFioB.monthlySavings,380*1.15);
-  const custom=Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0.2',SIMULADOR_FIO_B_PCT:'75',SIMULADOR_SIMULTANEIDADE_PCT:'50'});
-  closeTo(Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},custom).fioBMonthlyCost,(380-200)*0.2*0.75);
+  const custom=Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0.2',SIMULADOR_SIMULTANEIDADE_PCT:'50'});
+  closeTo(Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},custom).fioBMonthlyCost,(380-200)*0.2);
   const input=Simulator.validateSimulatorInput(validInput,config);
   const result=Simulator.simulate(input,config),plain=Simulator.simulate(input,Simulator.loadSimulatorConfig(priced));
   assert.equal(result.fioB.applied,true);
@@ -192,4 +193,25 @@ test('tipo de ligação informado muda a disponibilidade; "Não sei" usa bifási
   assert.equal(run(undefined).connectionType,'BIPHASIC');
   assert.throws(()=>Simulator.validateSimulatorInput({...validInput,connectionType:'QUADRIFASICA'},config),/ligação/);
   assert.ok(run('MONOPHASIC').monthlySavings>run('TRIPHASIC').monthlySavings);
+});
+
+test('Fio B padrão vem da REH ANEEL 3.602/2026 (Celesc) com o fator de tributos da tarifa',()=>{
+  const config=Simulator.loadSimulatorConfig({});
+  assert.equal(config.tusdB1PerMwh,414.04);assert.equal(config.tusdCompensatedRate,0.7595);assert.equal(config.tariffWithoutTaxesPerKwh,0.75975);
+  assert.equal(config.fioBSource,'calculated');
+  const withoutTaxes=414.04*(1-0.7595)/1000;
+  closeTo(withoutTaxes,0.0996,0.0001);
+  closeTo(config.fioBPerKwh,withoutTaxes*1.15/0.75975,1e-12);
+  closeTo(config.fioBPerKwh,0.1507,0.0001);
+  assert.equal(config.fioBChargeRate,undefined,'sem percentual separado: a Tabela 4 já inclui a transição');
+  const y2026=Simulator.loadSimulatorConfig({SIMULADOR_TUSD_COMPENSADA_PCT:'80,76'});
+  closeTo(y2026.fioBPerKwh,414.04*(1-0.8076)/1000*1.15/0.75975,1e-12);
+  const otherTariff=Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_KWH:'1.00'});
+  closeTo(otherTariff.fioBPerKwh,withoutTaxes*1/0.75975,1e-12);
+  assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0,15'}).fioBPerKwh,0.15);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH:'0'}),/SEM_TRIBUTOS/);
+  const input=Simulator.validateSimulatorInput(validInput,config);
+  const result=Simulator.simulate(input,config);
+  assert.equal(result.fioB.applied,true);
+  closeTo(result.fioB.monthlyCost,result.fioB.injectedCompensatedKwh*config.fioBPerKwh);
 });

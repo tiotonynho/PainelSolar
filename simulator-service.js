@@ -49,6 +49,14 @@ function envPercent(env,name,fallbackRate){
   return value/100;
 }
 
+// Fio B por kWh injetado e compensado, com tributos: a parte da TUSD B1 que a
+// Tabela 4 da REH ANEEL não compensa (já com a transição da Lei 14.300), corrigida
+// pelo mesmo fator de tributos implícito na tarifa do simulador.
+function calculateFioBPerKwh({tusdB1PerMwh,tusdCompensatedRate,tariffPerKwh,tariffWithoutTaxesPerKwh}){
+  const withoutTaxes=tusdB1PerMwh/1000*(1-tusdCompensatedRate);
+  return withoutTaxes*(tariffPerKwh/tariffWithoutTaxesPerKwh);
+}
+
 // Lê a configuração do simulador: padrões de pricing-config sobrescritos pelo
 // ambiente (SIMULADOR_*) e, por último, por overrides explícitos (testes).
 function loadSimulatorConfig(env=process.env,overrides={}){
@@ -57,7 +65,9 @@ function loadSimulatorConfig(env=process.env,overrides={}){
     legacyRates:{...SIMULATOR_DEFAULTS.legacyRates},
     // SIMULADOR_IMPOSTO_PCT vale só para o simulador e incide por dentro do preço final.
     taxOnPriceRate:envPercent(env,'SIMULADOR_IMPOSTO_PCT',SIMULATOR_DEFAULTS.taxOnPriceRate),
-    fioBChargeRate:envPercent(env,'SIMULADOR_FIO_B_PCT',SIMULATOR_DEFAULTS.fioBChargeRate),
+    tusdB1PerMwh:envNumber(env,'SIMULADOR_TUSD_B1_MWH',SIMULATOR_DEFAULTS.tusdB1PerMwh),
+    tusdCompensatedRate:envPercent(env,'SIMULADOR_TUSD_COMPENSADA_PCT',SIMULATOR_DEFAULTS.tusdCompensatedRate),
+    tariffWithoutTaxesPerKwh:envNumber(env,'SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH',SIMULATOR_DEFAULTS.tariffWithoutTaxesPerKwh),
     fioBPerKwh:envNumber(env,'SIMULADOR_FIO_B_KWH',SIMULATOR_DEFAULTS.fioBPerKwh),
     simultaneityRate:envPercent(env,'SIMULADOR_SIMULTANEIDADE_PCT',SIMULATOR_DEFAULTS.simultaneityRate),
     tariffPerKwh:envNumber(env,'SIMULADOR_TARIFA_KWH',SIMULATOR_DEFAULTS.tariffPerKwh),
@@ -70,6 +80,11 @@ function loadSimulatorConfig(env=process.env,overrides={}){
   if(!(config.tariffPerKwh>0))throw new Error('SIMULADOR_TARIFA_KWH deve ser maior que zero.');
   if(!(config.taxOnPriceRate>=0&&config.taxOnPriceRate<1))throw new Error('SIMULADOR_IMPOSTO_PCT deve ser menor que 100.');
   if(!(config.rateLimitPerIp>=1))throw new Error('SIMULADOR_LIMITE_POR_IP deve ser pelo menos 1.');
+  if(config.fioBPerKwh===null||config.fioBPerKwh===undefined){
+    if(!(config.tariffWithoutTaxesPerKwh>0))throw new Error('SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH deve ser maior que zero.');
+    config.fioBPerKwh=calculateFioBPerKwh(config);
+    config.fioBSource='calculated';
+  }else config.fioBSource='configured';
   const min=config.kitCostPerWpMin,max=config.kitCostPerWpMax;
   if((min===null)!==(max===null))throw new Error('Configure SIMULADOR_KIT_CUSTO_WP_MIN e SIMULADOR_KIT_CUSTO_WP_MAX juntos.');
   if(min!==null&&(!(min>0)||!(max>=min)))throw new Error('O custo do kit por Wp deve ser positivo e o máximo maior ou igual ao mínimo.');
@@ -141,13 +156,13 @@ function priceForKitCost(kitCostCents,config){
 
 // Economia mensal com o Fio B (Lei 14.300): a parcela simultânea da geração abate o
 // consumo direto e não paga Fio B; a energia injetada e compensada paga
-// fioBPerKwh × fioBChargeRate por kWh.
+// fioBPerKwh por kWh (valor já com a transição da lei e com tributos).
 function calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh},config){
   const compensatedKwh=Math.min(monthlyGenerationKwh,compensableConsumptionKwh);
   const selfConsumedKwh=Math.min(monthlyGenerationKwh*config.simultaneityRate,compensatedKwh);
   const injectedCompensatedKwh=compensatedKwh-selfConsumedKwh;
-  const fioBApplied=config.fioBPerKwh!==null&&config.fioBPerKwh!==undefined;
-  const fioBMonthlyCost=fioBApplied?injectedCompensatedKwh*config.fioBPerKwh*config.fioBChargeRate:0;
+  const fioBApplied=config.fioBPerKwh>0;
+  const fioBMonthlyCost=fioBApplied?injectedCompensatedKwh*config.fioBPerKwh:0;
   const grossMonthlySavings=compensatedKwh*config.tariffPerKwh;
   return {compensatedKwh,selfConsumedKwh,injectedCompensatedKwh,fioBApplied,fioBMonthlyCost,grossMonthlySavings,monthlySavings:grossMonthlySavings-fioBMonthlyCost};
 }
@@ -190,7 +205,7 @@ function simulate(input,config){
     roofType:input.roofType,
     connectionType:sizing.connectionType,
     connectionInformed:!!input.connectionInformed,
-    fioB:{applied:savings.fioBApplied,monthlyCost:savings.fioBMonthlyCost,grossMonthlySavings:savings.grossMonthlySavings,injectedCompensatedKwh:savings.injectedCompensatedKwh,chargeRate:config.fioBChargeRate,perKwh:config.fioBPerKwh,simultaneityRate:config.simultaneityRate},
+    fioB:{applied:savings.fioBApplied,monthlyCost:savings.fioBMonthlyCost,grossMonthlySavings:savings.grossMonthlySavings,injectedCompensatedKwh:savings.injectedCompensatedKwh,perKwh:config.fioBPerKwh,source:config.fioBSource,simultaneityRate:config.simultaneityRate},
     assumptions:{
       hsp:config.hsp,performanceRatio:config.performanceRatio,connectionType:sizing.connectionType,
       availabilityConsumptionKwh:sizing.availabilityConsumptionKwh,taxOnPriceRate:config.taxOnPriceRate
@@ -245,7 +260,7 @@ function createRateLimiter({limit,windowMs,now=()=>Date.now()}){
 function createSimulatorService({leadService,config=loadSimulatorConfig()}){
   const throttle=createRateLimiter({limit:config.rateLimitPerIp,windowMs:config.rateLimitWindowMs});
   function publicConfig(){
-    return {cities:config.cities,otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,tariffPerKwh:config.tariffPerKwh,fioBApplied:config.fioBPerKwh!==null,priceRangeAvailable:config.kitCostPerWpMin!==null,whatsappAvailable:!!config.whatsappNumber};
+    return {cities:config.cities,otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,tariffPerKwh:config.tariffPerKwh,fioBApplied:config.fioBPerKwh>0,priceRangeAvailable:config.kitCostPerWpMin!==null,whatsappAvailable:!!config.whatsappNumber};
   }
   function submit(data,{ip='unknown'}={}){
     throttle(ip||'unknown');
@@ -262,4 +277,4 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
   return {submit,publicConfig,config};
 }
 
-module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,loadSimulatorConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
+module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,loadSimulatorConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};

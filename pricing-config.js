@@ -51,11 +51,18 @@ const SIMULATOR_DEFAULTS = Object.freeze({
   rateLimitWindowMs: 15 * 60 * 1000,
   // Imposto do simulador, por dentro do preço final (base CUSTOMER_PRICE). Padrão 0.
   taxOnPriceRate: 0,
-  // Lei 14.300/2022, art. 27: parcela do Fio B paga sobre a energia compensada
-  // (15% 2023, 30% 2024, 45% 2025, 60% 2026, 75% 2027, 90% 2028). Padrão: 60% (2026).
-  fioBChargeRate: 0.60,
-  // Componente TUSD Fio B da distribuidora (R$/kWh). Sem padrão: depende da
-  // resolução homologatória da ANEEL vigente para a Celesc.
+  // Fio B (Lei 14.300) da Celesc: ANEEL, Resolução Homologatória nº 3.602, de
+  // 18/08/2026 (RTP 2026 da Celesc-DIS), vigente de 22/08/2026 a 21/08/2027.
+  // Valores sem tributos. Revisar a cada reajuste anual da Celesc (próximo: ago/2027).
+  // Tabela 2, B1 convencional residencial: TUSD 414,04 R$/MWh; TE 345,71 R$/MWh.
+  tusdB1PerMwh: 414.04,
+  tariffWithoutTaxesPerKwh: 0.75975,
+  // Tabela 4, SCEE GD II, B1 residencial: TUSD compensada 75,95% em 01/01/2027 a
+  // 21/06/2027 (80,76% até 31/12/2026). Usa 2027, mais conservador. Já inclui a
+  // transição da Lei 14.300: não há percentual separado do Fio B.
+  tusdCompensatedRate: 0.7595,
+  // Custo do Fio B por kWh injetado e compensado, já com tributos. null = calcular:
+  // TUSD/1000 × (1 − TUSD compensada) × (tarifa com tributos ÷ tarifa sem tributos).
   fioBPerKwh: null,
   // Parcela da geração consumida no instante em que é gerada (não passa pela
   // rede e não paga Fio B). Padrão de 30% para residencial, configurável.
