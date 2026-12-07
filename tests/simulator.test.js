@@ -142,3 +142,18 @@ test('lead sem e-mail continua exigindo WhatsApp válido',async t=>{
   assert.equal(await post({name:'Sem Contato',phone:'123',city:'Biguaçu',company:'portico'}),400);
   assert.equal(await post({name:'Só WhatsApp',phone:'(48) 98888-7777',city:'Biguaçu',company:'portico'}),201);
 });
+
+test('SIMULADOR_IMPOSTO_PCT aplica imposto só no simulador, sobre o custo do kit',()=>{
+  const base=Simulator.loadSimulatorConfig(priced);
+  const taxed=Simulator.loadSimulatorConfig({...priced,SIMULADOR_IMPOSTO_PCT:'8'});
+  assert.equal(base.legacyRates.taxRateDecimal,0);
+  assert.equal(taxed.legacyRates.taxRateDecimal,0.08);
+  assert.equal(SIMULATOR_DEFAULTS.legacyRates.taxRateDecimal,0,'padrão compartilhado não é alterado');
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_IMPOSTO_PCT:'120'}),/percentual/);
+  const input=Simulator.validateSimulatorInput(validInput,base);
+  const withoutTax=Simulator.simulate(input,base),withTax=Simulator.simulate(input,taxed);
+  const kitWp=withTax.installedKwp*1000;
+  const expectedMin=PricingEngine.calculateLegacyPricing({kitCostCents:Math.round(kitWp*2*100),legacyRates:taxed.legacyRates}).price.customerPrice/100;
+  assert.equal(withTax.priceRange.min,Math.floor(expectedMin/100)*100);
+  assert.ok(withTax.priceRange.min>withoutTax.priceRange.min);
+});

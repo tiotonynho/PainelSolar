@@ -56,8 +56,9 @@ Os padrões ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os valores t�
 | Performance ratio | 0,74 | formulário comercial |
 | Módulo | 550 W | formulário comercial |
 | Ligação | bifásica (50 kWh de disponibilidade) | tabela do `SolarSizingEngine` |
-| Lucro / instalação / engenharia / impostos | 49% / 23,08% / 12% / 0% sobre o kit | formulário comercial (modo LEGACY) |
-| Custo do kit por Wp (mín./máx.) | **sem padrão** | precisa ser configurado |
+| Lucro / instalação / engenharia | 49% / 23,08% / 12% sobre o kit | formulário comercial (modo LEGACY) |
+| Impostos | 0% sobre o kit | `SIMULADOR_IMPOSTO_PCT`, só no simulador |
+| Custo do kit (só equipamentos) por Wp (mín./máx.) | **sem padrão** | precisa ser configurado |
 
 Enquanto o custo do kit por Wp não for configurado, o simulador mostra dimensionamento e economia, mas não exibe faixa de preço nem payback: a página informa que a faixa será enviada pelo WhatsApp. Não há preço inventado.
 
@@ -65,7 +66,8 @@ Variáveis de ambiente (veja `.env.example`):
 
 - `SIMULADOR_WHATSAPP` — número que recebe as mensagens, com DDD (ex.: `48999990000`; o `55` é adicionado se faltar). Vazio: o botão do WhatsApp fica oculto e a página diz que a equipe vai chamar o cliente.
 - `SIMULADOR_TARIFA_KWH` — tarifa usada na conversão e na economia (padrão 1,15).
-- `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` — custo do kit em R$/Wp para os extremos da faixa. Configure os dois juntos.
+- `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` — custo do kit (só equipamentos) por Wp, em R$/Wp, para os extremos da faixa. Não inclua lucro, instalação, engenharia nem impostos: o motor de precificação soma esses itens. Configure os dois juntos.
+- `SIMULADOR_IMPOSTO_PCT` — imposto em % aplicado só no simulador (padrão 0). Como no modo LEGACY, incide sobre o custo do kit. Não altera a taxa do formulário comercial nem das propostas internas.
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
 
 O servidor não lê `.env` sozinho. Copie `.env.example` para `.env`, preencha e rode:

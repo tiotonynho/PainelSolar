@@ -41,12 +41,20 @@ function envNumber(env,name,fallback){
   return value;
 }
 
+function envPercent(env,name,fallbackRate){
+  const value=envNumber(env,name,null);
+  if(value===null)return fallbackRate;
+  if(value>100)throw new Error(`Variável ${name} inválida: use um percentual entre 0 e 100.`);
+  return value/100;
+}
+
 // Lê a configuração do simulador: padrões de pricing-config sobrescritos pelo
 // ambiente (SIMULADOR_*) e, por último, por overrides explícitos (testes).
 function loadSimulatorConfig(env=process.env,overrides={}){
   const config={
     ...SIMULATOR_DEFAULTS,
-    legacyRates:{...SIMULATOR_DEFAULTS.legacyRates},
+    // SIMULADOR_IMPOSTO_PCT vale só para o simulador; o formulário comercial mantém sua própria taxa.
+    legacyRates:{...SIMULATOR_DEFAULTS.legacyRates,taxRateDecimal:envPercent(env,'SIMULADOR_IMPOSTO_PCT',SIMULATOR_DEFAULTS.legacyRates.taxRateDecimal)},
     tariffPerKwh:envNumber(env,'SIMULADOR_TARIFA_KWH',SIMULATOR_DEFAULTS.tariffPerKwh),
     kitCostPerWpMin:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MIN',SIMULATOR_DEFAULTS.kitCostPerWpMin),
     kitCostPerWpMax:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MAX',SIMULATOR_DEFAULTS.kitCostPerWpMax),
