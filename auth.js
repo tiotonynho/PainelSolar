@@ -14,7 +14,8 @@ async function verify(password,stored){
   const result=await scrypt(typeof password==='string'&&password.length<=200?password:'',salt,64);
   return crypto.timingSafeEqual(result,Buffer.from(expected,'hex'));
 }
-function createAuth(db,{publicUrl,body}){
+// clientIp/isHttps/viaProxy vêm de http-security.js quando há proxy reverso.
+function createAuth(db,{publicUrl,body,clientIp=req=>req.socket.remoteAddress,isHttps=()=>String(publicUrl||'').startsWith('https:'),viaProxy=()=>false}){
   db.exec(`CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK(role IN ('admin','seller')),active INTEGER NOT NULL DEFAULT 1,
@@ -26,18 +27,19 @@ function createAuth(db,{publicUrl,body}){
   const getUser=id=>db.prepare('SELECT * FROM users WHERE id=?').get(id);
   const configured=()=>db.prepare('SELECT count(*) AS n FROM users').get().n>0;
   function localSetup(req){
-    return !publicUrl&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+    // Atrás do Caddy toda conexão parece local: pedidos repassados por proxy nunca contam como locais.
+    return !publicUrl&&!viaProxy(req)&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
       && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host||'');
   }
-  function cookie(res,value,maxAge){
-    res.setHeader('Set-Cookie',`solarpro=${value}; HttpOnly; SameSite=Strict; Path=/${maxAge!==undefined?'; Max-Age='+maxAge:''}${publicUrl?.startsWith('https:')?'; Secure':''}`);
+  function cookie(req,res,value,maxAge){
+    res.setHeader('Set-Cookie',`solarpro=${value}; HttpOnly; SameSite=Strict; Path=/${maxAge!==undefined?'; Max-Age='+maxAge:''}${isHttps(req)?'; Secure':''}`);
   }
   function session(req,res,user,remember){
     const previous=token(req);if(previous)db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(previous));
     const raw=crypto.randomBytes(32).toString('base64url'),seconds=remember?30*86400:8*3600;
     db.prepare('DELETE FROM sessions WHERE expires_at<=?').run(Date.now());
     db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digest(raw),user.id,Date.now()+seconds*1000);
-    cookie(res,raw,remember?seconds:undefined);
+    cookie(req,res,raw,remember?seconds:undefined);
   }
   function requireUser(req,allowPasswordChange=false){
     const raw=token(req);
@@ -50,7 +52,7 @@ function createAuth(db,{publicUrl,body}){
   function throttle(req){
     const now=Date.now();
     for(const [key,item] of attempts)if(item.until<=now)attempts.delete(key);
-    const ip=req.socket.remoteAddress,item=attempts.get(ip)||{count:0,until:now+600000};
+    const ip=clientIp(req),item=attempts.get(ip)||{count:0,until:now+600000};
     if(item.count>=10)throw fail('Muitas tentativas. Aguarde 10 minutos.',429);
     item.count++;attempts.set(ip,item);
   }
@@ -89,12 +91,12 @@ function createAuth(db,{publicUrl,body}){
       user=user?getUser(user.id):null;
       if(!valid||!user?.active||user.password_hash!==checkedHash)throw fail('E-mail ou senha incorretos.',401);
       // A password reset while verification was in flight must invalidate this login.
-      attempts.delete(req.socket.remoteAddress);session(req,res,user,data.remember===true);
+      attempts.delete(clientIp(req));session(req,res,user,data.remember===true);
       reply(200,{user:cleanUser(user)});return true;
     }
     if(route==='/api/logout'&&req.method==='POST'){
       const raw=token(req);if(raw)db.prepare('DELETE FROM sessions WHERE token_hash=?').run(digest(raw));
-      cookie(res,'',0);reply(200,{ok:true});return true;
+      cookie(req,res,'',0);reply(200,{ok:true});return true;
     }
     if(route==='/api/auth/me'&&req.method==='GET'){
       reply(200,{user:cleanUser(requireUser(req,true))});return true;
@@ -107,7 +109,7 @@ function createAuth(db,{publicUrl,body}){
       requireUser(req,true);
       db.prepare('UPDATE users SET password_hash=?,must_change_password=0 WHERE id=?').run(encoded,user.id);
       db.prepare('DELETE FROM sessions WHERE user_id=?').run(user.id);
-      session(req,res,getUser(user.id),data.remember===true);attempts.delete(req.socket.remoteAddress);
+      session(req,res,getUser(user.id),data.remember===true);attempts.delete(clientIp(req));
       reply(200,{user:cleanUser(getUser(user.id))});return true;
     }
     if(route==='/api/users'||/^\/api\/users\/[^/]+$/.test(route)){
@@ -140,4 +142,4 @@ function createAuth(db,{publicUrl,body}){
   }
   return {handle,requireUser};
 }
-module.exports={createAuth};
+module.exports={createAuth,passwordHash};

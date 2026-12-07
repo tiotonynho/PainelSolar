@@ -1,0 +1,23 @@
+# Caddy: HTTPS automático (Let's Encrypt) e proxy reverso para o SolarPro.
+# Instalado em /etc/caddy/Caddyfile pelo instalar.sh.
+# O certificado só é emitido depois que o DNS de simular.painelsolarbr.com.br
+# apontar para o IP deste servidor.
+simular.painelsolarbr.com.br {
+	encode zstd gzip
+
+	request_body {
+		max_size 8MB
+	}
+
+	# O Caddy descarta X-Forwarded-For enviado pelo visitante e informa o IP real.
+	reverse_proxy 127.0.0.1:8080
+
+	header -Server
+
+	log {
+		output file /var/log/caddy/solarpro.log {
+			roll_size 10MiB
+			roll_keep 10
+		}
+	}
+}

@@ -1,0 +1,11 @@
+# Dispara o backup todo dia às 03:15 (e logo após ligar, se o horário passou com o servidor desligado).
+[Unit]
+Description=Backup diário do banco do SolarPro
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,18 @@
+# Cópia de segurança do banco (executada pelo solarpro-backup.timer).
+[Unit]
+Description=Backup diário do banco do SolarPro
+
+[Service]
+Type=oneshot
+User=solarpro
+Group=solarpro
+Environment=SOLARPRO_DATA_DIR=/var/lib/solarpro
+Environment=SOLARPRO_BACKUP_DIR=/var/backups/solarpro
+Environment=SOLARPRO_BACKUP_DIAS=14
+ExecStart=/usr/bin/node /opt/solarpro/app/deploy/backup-db.js
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/solarpro /var/backups/solarpro
+UMask=0077

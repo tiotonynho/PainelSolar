@@ -1,0 +1,8 @@
+# Arquivos de implantação são usados no Linux: sempre com fim de linha LF,
+# inclusive em pacotes gerados no Windows (git archive aplica estas regras).
+*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/*.service text eol=lf
+deploy/*.timer text eol=lf
+deploy/*.env.example text eol=lf
+deploy/*.js text eol=lf
