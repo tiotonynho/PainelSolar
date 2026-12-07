@@ -1,8 +1,18 @@
 # Caddy: HTTPS automático (Let's Encrypt) e proxy reverso para o SolarPro.
-# Instalado em /etc/caddy/Caddyfile pelo instalar.sh.
-# O certificado só é emitido depois que o DNS de simular.painelsolarbr.com.br
-# apontar para o IP deste servidor.
-simular.painelsolarbr.com.br {
+#
+# DOMÍNIO: não edite aqui. O ponto único é PUBLIC_URL em /etc/solarpro/solarpro.env.
+# O script deploy/configurar-caddy.sh troca o domínio de modelo usado abaixo
+# pelo domínio de PUBLIC_URL, grava em /etc/caddy/Caddyfile e recarrega o Caddy.
+#
+# O certificado só é emitido depois que o DNS do domínio e do www apontar para o
+# IP deste servidor. HTTP (porta 80) é redirecionado para HTTPS automaticamente.
+
+# www -> domínio principal (301, mantendo o caminho).
+www.painelsolarbr.com.br {
+	redir https://painelsolarbr.com.br{uri} permanent
+}
+
+painelsolarbr.com.br {
 	encode zstd gzip
 
 	request_body {

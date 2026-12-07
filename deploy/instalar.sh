@@ -42,14 +42,16 @@ fi
 
 echo "==> Serviços"
 install -m 644 "$HERE/solarpro.service" "$HERE/solarpro-backup.service" "$HERE/solarpro-backup.timer" /etc/systemd/system/
-install -m 644 "$HERE/Caddyfile" /etc/caddy/Caddyfile
 install -m 755 "$HERE/atualizar.sh" /usr/local/bin/solarpro-atualizar
 systemctl daemon-reload
 systemctl enable solarpro solarpro-backup.timer
+
+echo "==> Caddy (domínio lido de PUBLIC_URL em /etc/solarpro/solarpro.env)"
+bash "$HERE/configurar-caddy.sh"
 
 echo "==> Firewall"
 bash "$HERE/firewall.sh"
 
 echo
 echo "Pronto. Próximos passos (deploy/README.md): revisar /etc/solarpro/solarpro.env,"
-echo "instalar a versão do site com solarpro-atualizar, criar o administrador e recarregar o Caddy."
+echo "instalar a versão do site com solarpro-atualizar e criar o administrador."

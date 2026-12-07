@@ -1,6 +1,6 @@
-# Publicar o simulador em simular.painelsolarbr.com.br
+# Publicar o simulador em painelsolarbr.com.br
 
-Guia passo a passo para colocar o SolarPro num servidor próprio (VPS) com Ubuntu 24.04. Foi escrito para quem não é da área de TI: siga na ordem e copie os comandos exatamente como estão.
+Guia passo a passo para colocar o SolarPro num servidor próprio (VPS) com Ubuntu 24.04, no domínio principal **painelsolarbr.com.br**. O endereço com `www` redireciona para ele, e a raiz leva direto ao simulador. O link da bio do Instagram é **https://painelsolarbr.com.br/simular** (ou só **https://painelsolarbr.com.br**). Foi escrito para quem não é da área de TI: siga na ordem e copie os comandos exatamente como estão.
 
 > **Importante:** publicar coloca na internet o SolarPro inteiro (painel, propostas, contratos, equipe e leads), não só o simulador. Por isso a configuração de produção deixa público apenas o **/simular**, a página de **privacidade** e a **tela de login** do painel. Todo o resto exige entrar com e-mail e senha. Os links de proposta para clientes, o portal e os diagnósticos ficam desligados até você ligá-los (veja o passo 6).
 
@@ -29,7 +29,8 @@ Os valores são estimativas de dezembro de 2026. Confira o preço na hora de con
 | `instalar.sh` | Prepara o servidor uma vez: Node 24, Caddy, firewall, usuário `solarpro`, pastas e serviços |
 | `atualizar.sh` | Instala ou atualiza a versão do site: roda os testes antes, reinicia e volta à versão anterior se algo falhar. Fica instalado como `solarpro-atualizar` |
 | `solarpro.service` | Serviço do systemd: roda o site com o usuário sem privilégios `solarpro` e reinicia sozinho |
-| `Caddyfile` | Caddy: HTTPS automático e repasse para o site na porta local 8080 |
+| `Caddyfile` | Modelo do Caddy: HTTPS automático, `www` redirecionando (301) para o domínio principal e repasse para o site na porta local 8080 |
+| `configurar-caddy.sh` | Gera `/etc/caddy/Caddyfile` com o domínio de `PUBLIC_URL` e recarrega o Caddy |
 | `firewall.sh` | Firewall: libera só as portas 22 (SSH), 80 e 443 |
 | `solarpro-backup.service` e `solarpro-backup.timer` | Backup diário do banco às 03:15, guardando 14 dias |
 | `backup-db.js` | Faz o backup com a API de backup do SQLite (segura com o site no ar) |
@@ -45,19 +46,30 @@ Os valores são estimativas de dezembro de 2026. Confira o preço na hora de con
 
 ## Passo 2 — Apontar o DNS
 
-No painel de DNS de `painelsolarbr.com.br`, crie um registro:
+O domínio está no Registro.br, com o DNS do próprio Registro.br. Hoje `painelsolarbr.com.br` e `www` apontam para `185.158.133.1`, um serviço antigo que não funciona mais. Não há site a preservar: basta trocar o destino.
 
-| Tipo | Nome | Valor | TTL |
-| --- | --- | --- | --- |
-| A | `simular` | o IP do servidor | 300 (ou o menor permitido) |
+1. Entre em [registro.br](https://registro.br) com a conta do titular do domínio.
+2. Abra **painelsolarbr.com.br**, depois **DNS** e **Editar zona**.
+3. **Altere** as entradas que já existem (não crie duplicadas):
+
+   | Tipo | Nome | Valor hoje | Novo valor |
+   | --- | --- | --- | --- |
+   | A | *(em branco)* — o próprio painelsolarbr.com.br | `185.158.133.1` | o IP da VPS |
+   | A | `www` | `185.158.133.1` | o IP da VPS |
+
+   Se a entrada do `www` for do tipo **CNAME**, não a transforme em A: deixe-a apontando para `painelsolarbr.com.br`.
+4. **Não apague** as entradas de e-mail, se houver: tipo **MX**, e **TXT** com SPF (`v=spf1 ...`), DKIM ou DMARC. Elas não interferem no site.
+5. Se existirem entradas **AAAA** (IPv6) para o domínio ou o `www` apontando para o serviço antigo, remova-as, ou troque pelo IPv6 da VPS se você souber qual é. Uma AAAA antiga impede o certificado HTTPS. Se houver uma entrada **CAA**, ela precisa permitir `letsencrypt.org`.
+6. Salve a zona.
 
 Para conferir (pode levar de alguns minutos a algumas horas), no PowerShell deste computador:
 
 ```powershell
-nslookup simular.painelsolarbr.com.br
+nslookup painelsolarbr.com.br
+nslookup www.painelsolarbr.com.br
 ```
 
-A resposta deve mostrar o IP do servidor. O HTTPS só funciona depois disso.
+As duas respostas devem mostrar o IP da VPS, e não mais `185.158.133.1`. O HTTPS só funciona depois disso.
 
 ## Passo 3 — Entrar no servidor
 
@@ -157,7 +169,8 @@ Confira principalmente:
 
 - `SIMULADOR_WHATSAPP`: o número que recebe as mensagens, com DDD (por exemplo `48991601152`).
 - Custo do kit, imposto e Fio B: já vêm com os valores aprovados. Revise o Fio B a cada reajuste da Celesc (o próximo é em agosto de 2027).
-- `PUBLIC_FEATURES=simulador`: deixa público só o simulador. Para enviar **links de proposta e contrato** aos clientes por este servidor, troque por `PUBLIC_FEATURES=simulador,cliente`.
+- `PUBLIC_URL=https://painelsolarbr.com.br`: o domínio do site. É o único lugar onde ele é definido. Se um dia mudar, rode `bash /opt/solarpro/app/deploy/configurar-caddy.sh` e `systemctl restart solarpro`.
+- `PUBLIC_FEATURES=simulador`: deixa público só o simulador (a raiz `/` leva para `/simular`). Para enviar **links de proposta e contrato** aos clientes por este servidor, troque por `PUBLIC_FEATURES=simulador,cliente`.
 
 Para salvar no `nano`: `Ctrl+O`, `Enter`, depois `Ctrl+X` para sair. Não há senhas neste arquivo.
 
@@ -184,18 +197,18 @@ Digite uma senha forte duas vezes (mínimo de 10 caracteres; ela não aparece na
 ## Passo 9 — Ligar o HTTPS e testar
 
 ```bash
-systemctl reload caddy
-systemctl status solarpro --no-pager
+systemctl status caddy solarpro --no-pager
 ```
 
-Com o DNS já apontado (passo 2), o Caddy obtém o certificado sozinho em menos de um minuto. Teste no celular e no computador:
+O instalador já configurou o Caddy com o domínio de `PUBLIC_URL`. Com o DNS já apontado (passo 2), o Caddy obtém os certificados de `painelsolarbr.com.br` e `www.painelsolarbr.com.br` sozinho, em menos de um minuto. Se o DNS ainda não tiver atualizado, ele tenta de novo automaticamente. Teste no celular e no computador:
 
-1. `https://simular.painelsolarbr.com.br` abre o simulador (o endereço raiz leva direto para `/simular`). Esse é o link da bio do Instagram.
+1. `https://painelsolarbr.com.br` abre o simulador (a raiz leva direto para `/simular`). O link da bio do Instagram é `https://painelsolarbr.com.br/simular`, ou só o domínio.
 2. Faça uma simulação com seus dados: aparecem a faixa de preço e o botão do WhatsApp, que abre a conversa com a mensagem pronta.
-3. Entre em `https://simular.painelsolarbr.com.br/app` com o administrador: a simulação aparece em **Leads** com a origem "simulador".
-4. `http://simular.painelsolarbr.com.br` (sem o "s") deve mudar sozinho para `https://`.
-5. `https://simular.painelsolarbr.com.br/portico-solar` deve mostrar "Não encontrado", porque essa página não está publicada.
-6. Teste o backup agora, sem esperar a madrugada:
+3. Entre em `https://painelsolarbr.com.br/app` com o administrador: a simulação aparece em **Leads** com a origem "simulador".
+4. `http://painelsolarbr.com.br` (sem o "s") deve mudar sozinho para `https://`.
+5. `https://www.painelsolarbr.com.br/simular` deve mudar sozinho para `https://painelsolarbr.com.br/simular`.
+6. `https://painelsolarbr.com.br/portico-solar` deve mostrar "Não encontrado", porque essa página não está publicada.
+7. Teste o backup agora, sem esperar a madrugada:
 
    ```bash
    systemctl start solarpro-backup.service
@@ -250,7 +263,8 @@ O script guarda as 3 últimas versões em `/opt/solarpro/releases`. Se o site n�
 
 | Sintoma | O que fazer |
 | --- | --- |
-| O navegador diz que o site não é seguro ou não abre | O DNS ainda não aponta para o servidor (passo 2). Confira com `nslookup` e veja `journalctl -u caddy -n 50 --no-pager` |
+| O navegador diz que o site não é seguro ou não abre | O DNS do domínio ou do `www` ainda não aponta para a VPS, ou sobrou uma entrada AAAA antiga (passo 2). Confira com `nslookup` e veja `journalctl -u caddy -n 50 --no-pager`. O Caddy tenta de novo sozinho; se quiser forçar, rode `systemctl restart caddy` |
+| Ainda aparece o site antigo ou o erro 409 | O DNS ainda não atualizou no seu computador ou provedor. Aguarde e teste no celular usando a rede 4G |
 | "502 Bad Gateway" | O site parou. Veja `journalctl -u solarpro -n 50 --no-pager` e rode `systemctl restart solarpro` |
 | `solarpro-atualizar` diz que os testes falharam | Nada foi alterado no site. Envie a saída para quem cuida do código |
 | Esqueceu a senha do administrador | Entre com o segundo administrador e redefina pelo menu **Equipe**, ou crie outro com `criar-admin.js --adicional` |
