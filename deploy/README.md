@@ -185,7 +185,7 @@ O script roda todos os testes antes de colocar a versão no ar. Se algum teste f
 
 ## Passo 8 — Criar a conta administradora
 
-Por segurança, o site publicado **não** permite criar o primeiro administrador pelo navegador, e não existe senha padrão. Crie a conta no servidor (troque nome e e-mail):
+Por segurança, o site publicado **não** permite criar o primeiro administrador pelo navegador, e não existe senha padrão. Até a conta ser criada, o painel fica bloqueado. Crie a conta no servidor, por SSH ou pelo **Terminal** do navegador no painel da Hostinger (VPS → Terminal), trocando nome e e-mail:
 
 ```bash
 cd /opt/solarpro/app

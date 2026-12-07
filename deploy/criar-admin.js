@@ -60,6 +60,7 @@ function parseArgs(argv){
 
 async function main(){
   const args=parseArgs(process.argv.slice(2));
+  if(!process.stdin.isTTY)throw new Error('Rode este comando num terminal interativo (SSH ou Terminal do navegador da Hostinger) para digitar a senha.');
   const dataDir=process.env.SOLARPRO_DATA_DIR||path.join(__dirname,'..','.data');
   const password=await askHidden('Senha (mínimo 10 caracteres): ');
   const confirmation=await askHidden('Repita a senha: ');

@@ -27,6 +27,9 @@ if ! command -v caddy >/dev/null; then
   apt-get install -y caddy
 fi
 
+echo "==> Fuso horário (backup às 03:15 no horário de Brasília)"
+timedatectl set-timezone America/Sao_Paulo
+
 echo "==> Atualizações automáticas de segurança"
 dpkg-reconfigure -f noninteractive unattended-upgrades
 
