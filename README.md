@@ -36,12 +36,13 @@ Página mobile-first, sem login, pensada para o link da bio do Instagram da Pór
 
 Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
 
-1. valida os campos (WhatsApp com DDD, cidade da lista ou "Outra cidade", consumo entre 80 e 20.000 kWh/mês, consentimento obrigatório e campo-armadilha contra robôs);
+1. valida os campos (WhatsApp com DDD, cidade da lista ou "Outra cidade", consumo entre 80 e 20.000 kWh/mês, tipo de ligação opcional ("Não sei" usa bifásica), consentimento obrigatório e campo-armadilha contra robôs);
 2. aplica limite por IP (padrão: 8 simulações a cada 15 minutos; acima disso responde 429);
 3. converte a conta em kWh dividindo pela tarifa configurada e dimensiona com o `SolarSizingEngine`;
-4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY) para o custo de kit mínimo e máximo por Wp;
-5. grava um lead da Pórtico com origem `simulador`, que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
-6. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` com a mensagem pré-preenchida.
+4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY, sem imposto sobre o kit) para o custo de kit mínimo e máximo por Wp e acrescenta o imposto por dentro do preço final, com a mesma fórmula do `PricingEngine` para a base `CUSTOMER_PRICE`: imposto = base × t / (1 − t), ou seja, preço = base / (1 − t);
+5. calcula a economia descontando o Fio B (Lei 14.300): da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga Fio B × percentual do ano;
+6. grava um lead da Pórtico com origem `simulador`, que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
+7. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` com a mensagem pré-preenchida.
 
 O resultado é sempre uma estimativa. A página informa que o orçamento final depende de visita técnica. Bateria/antiapagão não entra no preço: o interesse é registrado no lead e o armazenamento é orçado na visita.
 
@@ -55,9 +56,12 @@ Os padrões ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os valores t�
 | HSP (h/dia) | 5,1675 | média do perfil mensal do `SolarSizingEngine` |
 | Performance ratio | 0,74 | formulário comercial |
 | Módulo | 550 W | formulário comercial |
-| Ligação | bifásica (50 kWh de disponibilidade) | tabela do `SolarSizingEngine` |
+| Ligação | informada pelo cliente; "Não sei" = bifásica | disponibilidade 30/50/100 kWh da tabela do `SolarSizingEngine` |
 | Lucro / instalação / engenharia | 49% / 23,08% / 12% sobre o kit | formulário comercial (modo LEGACY) |
-| Impostos | 0% sobre o kit | `SIMULADOR_IMPOSTO_PCT`, só no simulador |
+| Impostos | 0%, por dentro do preço final | `SIMULADOR_IMPOSTO_PCT`, só no simulador |
+| Fio B cobrado no ano | 60% | Lei 14.300/2022, art. 27 (transição: 15% 2023, 30% 2024, 45% 2025, 60% 2026, 75% 2027, 90% 2028) |
+| Fio B da Celesc (R$/kWh) | **sem padrão** | resolução homologatória ANEEL vigente da Celesc; enquanto vazio, a economia não desconta o Fio B |
+| Simultaneidade | 30% | premissa residencial usual, configurável |
 | Custo do kit (só equipamentos) por Wp (mín./máx.) | **sem padrão** | precisa ser configurado |
 
 Enquanto o custo do kit por Wp não for configurado, o simulador mostra dimensionamento e economia, mas não exibe faixa de preço nem payback: a página informa que a faixa será enviada pelo WhatsApp. Não há preço inventado.
@@ -67,7 +71,10 @@ Variáveis de ambiente (veja `.env.example`):
 - `SIMULADOR_WHATSAPP` — número que recebe as mensagens, com DDD (ex.: `48999990000`; o `55` é adicionado se faltar). Vazio: o botão do WhatsApp fica oculto e a página diz que a equipe vai chamar o cliente.
 - `SIMULADOR_TARIFA_KWH` — tarifa usada na conversão e na economia (padrão 1,15).
 - `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` — custo do kit (só equipamentos) por Wp, em R$/Wp, para os extremos da faixa. Não inclua lucro, instalação, engenharia nem impostos: o motor de precificação soma esses itens. Configure os dois juntos.
-- `SIMULADOR_IMPOSTO_PCT` — imposto em % aplicado só no simulador (padrão 0). Como no modo LEGACY, incide sobre o custo do kit. Não altera a taxa do formulário comercial nem das propostas internas.
+- `SIMULADOR_IMPOSTO_PCT` — imposto em % aplicado só no simulador (padrão 0), por dentro do preço final: preço = base / (1 − imposto). Não altera a taxa do formulário comercial nem das propostas internas.
+- `SIMULADOR_FIO_B_PCT` — percentual do Fio B cobrado no ano, pela transição da Lei 14.300 (padrão 60, de 2026). Atualize a cada ano.
+- `SIMULADOR_FIO_B_KWH` — componente TUSD Fio B da Celesc em R$/kWh. Sem padrão. Enquanto vazio, a economia não desconta o Fio B e a página avisa isso.
+- `SIMULADOR_SIMULTANEIDADE_PCT` — parte da geração consumida na hora, que não paga Fio B (padrão 30, residencial).
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
 
 O servidor não lê `.env` sozinho. Copie `.env.example` para `.env`, preencha e rode:

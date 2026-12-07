@@ -8,7 +8,7 @@
 
 const SolarSizingEngine=require('./solar-sizing-engine');
 const PricingEngine=require('./pricing-engine');
-const {SIMULATOR_DEFAULTS}=require('./pricing-config');
+const {SIMULATOR_DEFAULTS,TAX_BASES}=require('./pricing-config');
 
 const ROOF_TYPES=Object.freeze({
   TILE:'Telha cerâmica ou de concreto',
@@ -19,6 +19,7 @@ const ROOF_TYPES=Object.freeze({
   NOT_SURE:'Não sei'
 });
 const OTHER_CITY='Outra';
+const CONNECTION_TYPES=Object.freeze({MONOPHASIC:'Monofásica',BIPHASIC:'Bifásica',TRIPHASIC:'Trifásica'});
 
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
@@ -53,8 +54,12 @@ function envPercent(env,name,fallbackRate){
 function loadSimulatorConfig(env=process.env,overrides={}){
   const config={
     ...SIMULATOR_DEFAULTS,
-    // SIMULADOR_IMPOSTO_PCT vale só para o simulador; o formulário comercial mantém sua própria taxa.
-    legacyRates:{...SIMULATOR_DEFAULTS.legacyRates,taxRateDecimal:envPercent(env,'SIMULADOR_IMPOSTO_PCT',SIMULATOR_DEFAULTS.legacyRates.taxRateDecimal)},
+    legacyRates:{...SIMULATOR_DEFAULTS.legacyRates},
+    // SIMULADOR_IMPOSTO_PCT vale só para o simulador e incide por dentro do preço final.
+    taxOnPriceRate:envPercent(env,'SIMULADOR_IMPOSTO_PCT',SIMULATOR_DEFAULTS.taxOnPriceRate),
+    fioBChargeRate:envPercent(env,'SIMULADOR_FIO_B_PCT',SIMULATOR_DEFAULTS.fioBChargeRate),
+    fioBPerKwh:envNumber(env,'SIMULADOR_FIO_B_KWH',SIMULATOR_DEFAULTS.fioBPerKwh),
+    simultaneityRate:envPercent(env,'SIMULADOR_SIMULTANEIDADE_PCT',SIMULATOR_DEFAULTS.simultaneityRate),
     tariffPerKwh:envNumber(env,'SIMULADOR_TARIFA_KWH',SIMULATOR_DEFAULTS.tariffPerKwh),
     kitCostPerWpMin:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MIN',SIMULATOR_DEFAULTS.kitCostPerWpMin),
     kitCostPerWpMax:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MAX',SIMULATOR_DEFAULTS.kitCostPerWpMax),
@@ -63,6 +68,7 @@ function loadSimulatorConfig(env=process.env,overrides={}){
     ...overrides
   };
   if(!(config.tariffPerKwh>0))throw new Error('SIMULADOR_TARIFA_KWH deve ser maior que zero.');
+  if(!(config.taxOnPriceRate>=0&&config.taxOnPriceRate<1))throw new Error('SIMULADOR_IMPOSTO_PCT deve ser menor que 100.');
   if(!(config.rateLimitPerIp>=1))throw new Error('SIMULADOR_LIMITE_POR_IP deve ser pelo menos 1.');
   const min=config.kitCostPerWpMin,max=config.kitCostPerWpMax;
   if((min===null)!==(max===null))throw new Error('Configure SIMULADOR_KIT_CUSTO_WP_MIN e SIMULADOR_KIT_CUSTO_WP_MAX juntos.');
@@ -99,6 +105,13 @@ function validateSimulatorInput(data,config){
   }else throw fail('Selecione a cidade da instalação.');
   const roofType=String(data.roofType||'').trim().toUpperCase();
   if(!ROOF_TYPES[roofType])throw fail('Selecione o tipo de telhado.');
+  // Tipo de ligação: vazio ou "Não sei" usa o padrão configurado (bifásica).
+  const rawConnection=String(data.connectionType||'').trim().toUpperCase();
+  let connectionType=config.connectionType,connectionInformed=false;
+  if(rawConnection&&rawConnection!=='NOT_SURE'){
+    if(!CONNECTION_TYPES[rawConnection])throw fail('Selecione o tipo de ligação.');
+    connectionType=rawConnection;connectionInformed=true;
+  }
   const kwh=parseNumber(data.consumptionKwh),bill=parseNumber(data.billAmount);
   let consumptionKwh,billAmount=null,inputMode;
   if(kwh!==null){
@@ -110,29 +123,47 @@ function validateSimulatorInput(data,config){
   }else throw fail('Informe o valor médio da conta de luz ou o consumo médio em kWh.');
   if(consumptionKwh<config.minConsumptionKwh)throw fail(`Para simular, o consumo precisa ser de pelo menos ${config.minConsumptionKwh} kWh por mês. Fale com a equipe para casos menores.`);
   if(consumptionKwh>config.maxConsumptionKwh)throw fail('Consumo acima do limite do simulador. Fale com a equipe para um estudo personalizado.');
-  return {name,phone,city,outsideServiceArea:citySelected===OTHER_CITY,roofType,wantsBattery:data.wantsBattery===true,inputMode,billAmount,consumptionKwh};
+  return {name,phone,city,outsideServiceArea:citySelected===OTHER_CITY,roofType,connectionType,connectionInformed,wantsBattery:data.wantsBattery===true,inputMode,billAmount,consumptionKwh};
 }
 
 function roundDown(value,step){return Math.floor(value/step)*step;}
 function roundUp(value,step){return Math.ceil(value/step)*step;}
 
+// Preço = kit + lucro + instalação + engenharia (PricingEngine LEGACY, sem imposto sobre o kit)
+// e, por cima, o imposto por dentro do preço final, com a mesma fórmula do PricingEngine
+// para a base CUSTOMER_PRICE: imposto = base × t / (1 − t), logo preço = base / (1 − t).
 function priceForKitCost(kitCostCents,config){
-  const result=PricingEngine.calculateLegacyPricing({kitCostCents,legacyRates:config.legacyRates});
-  return result.price.customerPrice/100;
+  const legacy=PricingEngine.calculateLegacyPricing({kitCostCents,legacyRates:{...config.legacyRates,taxRateDecimal:0}});
+  const baseCents=legacy.price.customerPrice;
+  const tax=PricingEngine.calculateTaxAmount({rate:config.taxOnPriceRate,baseCents,base:TAX_BASES.CUSTOMER_PRICE});
+  return (baseCents+tax.amountCents)/100;
+}
+
+// Economia mensal com o Fio B (Lei 14.300): a parcela simultânea da geração abate o
+// consumo direto e não paga Fio B; a energia injetada e compensada paga
+// fioBPerKwh × fioBChargeRate por kWh.
+function calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh},config){
+  const compensatedKwh=Math.min(monthlyGenerationKwh,compensableConsumptionKwh);
+  const selfConsumedKwh=Math.min(monthlyGenerationKwh*config.simultaneityRate,compensatedKwh);
+  const injectedCompensatedKwh=compensatedKwh-selfConsumedKwh;
+  const fioBApplied=config.fioBPerKwh!==null&&config.fioBPerKwh!==undefined;
+  const fioBMonthlyCost=fioBApplied?injectedCompensatedKwh*config.fioBPerKwh*config.fioBChargeRate:0;
+  const grossMonthlySavings=compensatedKwh*config.tariffPerKwh;
+  return {compensatedKwh,selfConsumedKwh,injectedCompensatedKwh,fioBApplied,fioBMonthlyCost,grossMonthlySavings,monthlySavings:grossMonthlySavings-fioBMonthlyCost};
 }
 
 // Cálculo puro da simulação a partir de dados já validados.
 function simulate(input,config){
   const sizing=SolarSizingEngine.calculateSizing({
     monthlyConsumptionKwh:input.consumptionKwh,
-    connectionType:config.connectionType,
+    connectionType:input.connectionType||config.connectionType,
     hsp:config.hsp,
     performanceRatio:config.performanceRatio,
     modulePowerWp:config.modulePowerWp
   });
   const monthlyGenerationKwh=sizing.estimatedMonthlyGenerationKwh;
-  const compensatedMonthlyKwh=Math.min(monthlyGenerationKwh,sizing.compensableConsumptionKwh);
-  const monthlySavings=compensatedMonthlyKwh*config.tariffPerKwh;
+  const savings=calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh:sizing.compensableConsumptionKwh},config);
+  const monthlySavings=savings.monthlySavings;
   const annualSavings=monthlySavings*12;
   let priceRange=null,paybackYears=null;
   if(config.kitCostPerWpMin!==null&&config.kitCostPerWpMax!==null){
@@ -157,9 +188,12 @@ function simulate(input,config){
     paybackYears,
     wantsBattery:input.wantsBattery,
     roofType:input.roofType,
+    connectionType:sizing.connectionType,
+    connectionInformed:!!input.connectionInformed,
+    fioB:{applied:savings.fioBApplied,monthlyCost:savings.fioBMonthlyCost,grossMonthlySavings:savings.grossMonthlySavings,injectedCompensatedKwh:savings.injectedCompensatedKwh,chargeRate:config.fioBChargeRate,perKwh:config.fioBPerKwh,simultaneityRate:config.simultaneityRate},
     assumptions:{
-      hsp:config.hsp,performanceRatio:config.performanceRatio,connectionType:config.connectionType,
-      availabilityConsumptionKwh:sizing.availabilityConsumptionKwh
+      hsp:config.hsp,performanceRatio:config.performanceRatio,connectionType:sizing.connectionType,
+      availabilityConsumptionKwh:sizing.availabilityConsumptionKwh,taxOnPriceRate:config.taxOnPriceRate
     }
   };
 }
@@ -172,10 +206,11 @@ function summaryLines(input,result){
     `Cidade: ${input.city}${input.outsideServiceArea?' (fora da área principal)':''}`,
     result.inputMode==='bill'?`Conta média: ${brl(result.billAmount)} (~${num(result.consumptionKwh)} kWh/mês)`:`Consumo médio: ${num(result.consumptionKwh)} kWh/mês`,
     `Telhado: ${ROOF_TYPES[result.roofType]}`,
+    `Ligação: ${CONNECTION_TYPES[result.connectionType]}${result.connectionInformed?'':' (não informada; considerada bifásica)'}`,
     `Bateria/antiapagão: ${result.wantsBattery?'sim':'não'}`,
     `Sistema estimado: ${num(result.installedKwp,2)} kWp (${result.moduleCount} módulos de ${result.modulePowerWp} W)`,
     `Geração estimada: ${num(result.monthlyGenerationKwh)} kWh/mês`,
-    `Economia estimada: ${brl(result.monthlySavings)}/mês (${brl(result.annualSavings)}/ano)`
+    `Economia estimada: ${brl(result.monthlySavings)}/mês (${brl(result.annualSavings)}/ano)${result.fioB.applied?', já descontado o Fio B':''}`
   ];
   if(result.priceRange)lines.push(`Faixa de investimento: ${brl(result.priceRange.min)} a ${brl(result.priceRange.max)}`);
   if(result.paybackYears)lines.push(`Retorno simples: ${num(result.paybackYears.min,1)} a ${num(result.paybackYears.max,1)} anos`);
@@ -210,7 +245,7 @@ function createRateLimiter({limit,windowMs,now=()=>Date.now()}){
 function createSimulatorService({leadService,config=loadSimulatorConfig()}){
   const throttle=createRateLimiter({limit:config.rateLimitPerIp,windowMs:config.rateLimitWindowMs});
   function publicConfig(){
-    return {cities:config.cities,otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,tariffPerKwh:config.tariffPerKwh,priceRangeAvailable:config.kitCostPerWpMin!==null,whatsappAvailable:!!config.whatsappNumber};
+    return {cities:config.cities,otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,tariffPerKwh:config.tariffPerKwh,fioBApplied:config.fioBPerKwh!==null,priceRangeAvailable:config.kitCostPerWpMin!==null,whatsappAvailable:!!config.whatsappNumber};
   }
   function submit(data,{ip='unknown'}={}){
     throttle(ip||'unknown');
@@ -227,4 +262,4 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
   return {submit,publicConfig,config};
 }
 
-module.exports={ROOF_TYPES,OTHER_CITY,loadSimulatorConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
+module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,loadSimulatorConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};

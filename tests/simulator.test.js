@@ -143,17 +143,53 @@ test('lead sem e-mail continua exigindo WhatsApp válido',async t=>{
   assert.equal(await post({name:'Só WhatsApp',phone:'(48) 98888-7777',city:'Biguaçu',company:'portico'}),201);
 });
 
-test('SIMULADOR_IMPOSTO_PCT aplica imposto só no simulador, sobre o custo do kit',()=>{
+test('SIMULADOR_IMPOSTO_PCT incide por dentro do preço final só no simulador',()=>{
   const base=Simulator.loadSimulatorConfig(priced);
   const taxed=Simulator.loadSimulatorConfig({...priced,SIMULADOR_IMPOSTO_PCT:'8'});
-  assert.equal(base.legacyRates.taxRateDecimal,0);
-  assert.equal(taxed.legacyRates.taxRateDecimal,0.08);
+  assert.equal(base.taxOnPriceRate,0);assert.equal(taxed.taxOnPriceRate,0.08);
+  assert.equal(taxed.legacyRates.taxRateDecimal,0,'não há imposto sobre o kit');
   assert.equal(SIMULATOR_DEFAULTS.legacyRates.taxRateDecimal,0,'padrão compartilhado não é alterado');
-  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_IMPOSTO_PCT:'120'}),/percentual/);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_IMPOSTO_PCT:'100'}),/menor que 100/);
   const input=Simulator.validateSimulatorInput(validInput,base);
   const withoutTax=Simulator.simulate(input,base),withTax=Simulator.simulate(input,taxed);
   const kitWp=withTax.installedKwp*1000;
-  const expectedMin=PricingEngine.calculateLegacyPricing({kitCostCents:Math.round(kitWp*2*100),legacyRates:taxed.legacyRates}).price.customerPrice/100;
-  assert.equal(withTax.priceRange.min,Math.floor(expectedMin/100)*100);
+  const before=PricingEngine.calculateLegacyPricing({kitCostCents:Math.round(kitWp*2*100),legacyRates:{...taxed.legacyRates,taxRateDecimal:0}}).price.customerPrice;
+  const expected=Math.round(before*0.08/0.92)+before;
+  assert.equal(withTax.priceRange.min,Math.floor(expected/100/100)*100);
+  closeTo(expected/100,before/100/0.92,0.01);
   assert.ok(withTax.priceRange.min>withoutTax.priceRange.min);
+});
+
+test('economia desconta o Fio B só da energia injetada e compensada',()=>{
+  const config=Simulator.loadSimulatorConfig({...priced,SIMULADOR_FIO_B_KWH:'0,20'});
+  assert.equal(config.fioBChargeRate,0.6);assert.equal(config.simultaneityRate,0.3);assert.equal(config.fioBPerKwh,0.2);
+  const savings=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},config);
+  assert.equal(savings.compensatedKwh,380);
+  assert.equal(savings.selfConsumedKwh,120);
+  closeTo(savings.injectedCompensatedKwh,260);
+  closeTo(savings.fioBMonthlyCost,260*0.2*0.6);
+  closeTo(savings.monthlySavings,380*1.15-260*0.2*0.6,1e-9);
+  const noFioB=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},Simulator.loadSimulatorConfig({}));
+  assert.equal(noFioB.fioBApplied,false);closeTo(noFioB.monthlySavings,380*1.15);
+  const custom=Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0.2',SIMULADOR_FIO_B_PCT:'75',SIMULADOR_SIMULTANEIDADE_PCT:'50'});
+  closeTo(Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},custom).fioBMonthlyCost,(380-200)*0.2*0.75);
+  const input=Simulator.validateSimulatorInput(validInput,config);
+  const result=Simulator.simulate(input,config),plain=Simulator.simulate(input,Simulator.loadSimulatorConfig(priced));
+  assert.equal(result.fioB.applied,true);
+  assert.ok(result.monthlySavings<plain.monthlySavings);
+  assert.ok(result.paybackYears.min>plain.paybackYears.min,'payback mais realista com Fio B');
+  assert.match(Simulator.buildWhatsappMessage(input,result,'PS-1'),/descontado o Fio B/);
+});
+
+test('tipo de ligação informado muda a disponibilidade; "Não sei" usa bifásica',()=>{
+  const config=Simulator.loadSimulatorConfig({});
+  const run=connectionType=>Simulator.simulate(Simulator.validateSimulatorInput({...validInput,connectionType},config),config);
+  assert.equal(run('MONOPHASIC').assumptions.availabilityConsumptionKwh,30);
+  assert.equal(run('BIPHASIC').assumptions.availabilityConsumptionKwh,50);
+  assert.equal(run('TRIPHASIC').assumptions.availabilityConsumptionKwh,100);
+  const unknown=run('NOT_SURE');
+  assert.equal(unknown.connectionType,'BIPHASIC');assert.equal(unknown.connectionInformed,false);
+  assert.equal(run(undefined).connectionType,'BIPHASIC');
+  assert.throws(()=>Simulator.validateSimulatorInput({...validInput,connectionType:'QUADRIFASICA'},config),/ligação/);
+  assert.ok(run('MONOPHASIC').monthlySavings>run('TRIPHASIC').monthlySavings);
 });

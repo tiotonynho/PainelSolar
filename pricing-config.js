@@ -49,6 +49,17 @@ const SIMULATOR_DEFAULTS = Object.freeze({
   whatsappNumber: '',
   rateLimitPerIp: 8,
   rateLimitWindowMs: 15 * 60 * 1000,
+  // Imposto do simulador, por dentro do preço final (base CUSTOMER_PRICE). Padrão 0.
+  taxOnPriceRate: 0,
+  // Lei 14.300/2022, art. 27: parcela do Fio B paga sobre a energia compensada
+  // (15% 2023, 30% 2024, 45% 2025, 60% 2026, 75% 2027, 90% 2028). Padrão: 60% (2026).
+  fioBChargeRate: 0.60,
+  // Componente TUSD Fio B da distribuidora (R$/kWh). Sem padrão: depende da
+  // resolução homologatória da ANEEL vigente para a Celesc.
+  fioBPerKwh: null,
+  // Parcela da geração consumida no instante em que é gerada (não passa pela
+  // rede e não paga Fio B). Padrão de 30% para residencial, configurável.
+  simultaneityRate: 0.30,
   minConsumptionKwh: 80,
   maxConsumptionKwh: 20000,
   cities: Object.freeze(['Florianópolis', 'Biguaçu', 'Palhoça'])

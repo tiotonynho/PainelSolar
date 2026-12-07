@@ -48,7 +48,7 @@
     const f=form.elements,mode=f.inputMode.value;
     const payload={
       name:f.name.value,phone:f.phone.value,city:f.city.value,otherCity:f.otherCity.value,
-      roofType:f.roofType.value,wantsBattery:f.wantsBattery.checked,privacyAccepted:true,website:f.website.value,
+      roofType:f.roofType.value,connectionType:f.connectionType.value,wantsBattery:f.wantsBattery.checked,privacyAccepted:true,website:f.website.value,
       ...(mode==='bill'?{billAmount:f.billAmount.value}:{consumptionKwh:f.consumptionKwh.value})
     };
     button.disabled=true;status.textContent='Calculando sua simulação…';
@@ -73,7 +73,8 @@
     const price=out('price');
     price.classList.toggle('sim-muted',!s.priceRange);
     price.textContent=s.priceRange?`${brl(s.priceRange.min)} a ${brl(s.priceRange.max)}`:'Informamos a faixa de investimento pelo WhatsApp, junto com a análise do seu imóvel.';
-    out('tariff').textContent=`tarifa de referência de R$ ${num(s.tariffPerKwh,2)}/kWh`;
+    out('tariff').textContent=`tarifa de referência de R$ ${num(s.tariffPerKwh,2)}/kWh, com ligação ${({MONOPHASIC:'monofásica',BIPHASIC:'bifásica',TRIPHASIC:'trifásica'})[s.connectionType]}`;
+    out('fioB').textContent=s.fioB.applied?`A economia já desconta o Fio B (Lei 14.300) sobre a energia injetada na rede: cerca de ${brl(s.fioB.monthlyCost)}/mês.`:'A economia ainda não desconta o Fio B (Lei 14.300), que reduz um pouco o valor real.';
     $('#simBatteryNote').classList.toggle('sim-hidden',!s.wantsBattery);
     const whatsapp=$('#simWhatsapp');
     if(data.whatsappUrl){whatsapp.href=data.whatsappUrl;whatsapp.classList.remove('sim-hidden');}
