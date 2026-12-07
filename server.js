@@ -13,15 +13,17 @@ const {priceProposal}=require('./proposal-pricing-service');
 const {normalizeProcurementResult,PRICING_SOURCES,SELECTION_MODES}=require('./procurement-pricing-bridge');
 const {createDiagnosticService}=require('./diagnostic-service');
 const {createLeadService}=require('./leads-service');
+const {createSimulatorService,loadSimulatorConfig}=require('./simulator-service');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const textValue=value=>typeof value==='string'&&value.trim();
-function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch}={}){
+function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch,simulatorConfig}={}){
   const db=openDatabase(dataDir);
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, token TEXT UNIQUE, body TEXT NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS solar_hsp_cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL)');
   if(!db.prepare('PRAGMA table_info(records)').all().some(column=>column.name==='owner_id'))db.exec('ALTER TABLE records ADD COLUMN owner_id TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS records_owner ON records(owner_id)');
   const leadService=createLeadService(db);
+  const simulatorService=createSimulatorService({leadService,config:simulatorConfig||loadSimulatorConfig()});
   const read=id=>{const row=db.prepare('SELECT body FROM records WHERE id=?').get(id);return row?JSON.parse(row.body):null;};
   const save=r=>db.prepare('UPDATE records SET body=? WHERE id=?').run(JSON.stringify(r),r.id);
   const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -155,6 +157,13 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
       if(route==='/api/leads'&&req.method==='POST'){
         const {protocol}=leadService.create(await body(req,20000),{ip:req.socket.remoteAddress||''});
         return reply(201,{ok:true,protocol});
+      }
+      if(route==='/api/public/simulador/config'&&req.method==='GET'){
+        return reply(200,simulatorService.publicConfig());
+      }
+      if(route==='/api/public/simulador'&&req.method==='POST'){
+        const data=await body(req,10000);
+        return reply(201,simulatorService.submit(data,{ip:req.socket.remoteAddress||''}));
       }
       if(route==='/api/public/diagnostics/config'&&req.method==='GET'){
         return reply(200,diagnosticService.publicCampaignConfig());
@@ -457,9 +466,9 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
         }
         throw fail('Rota não encontrada.',404);
       }
-      const files=['index.html','app.js','styles.css','theme-portico.css','contracts.css','contracts.js','contract-template.js','contract-core.js','api-client.js','auth-ui.js','auth.css','diagnostics.css','commercial-config-ui.js','supplier-import-ui.js','diagnostic-admin.js','leads-admin.js','cliente.html','cliente.js','cliente.css','localities.js','solar-sizing-engine.js','money.js','pricing-config.js','pricing-engine.js','portico-diagnostico.html','portico-diagnostico.css','portico-diagnostico.js','landing.html','landing.css','landing.js','portico-solar.html','gotex.html','brand.css','brand.js','privacidade.html','gotex-diagnostico.html','gotex-diagnostico.css','gotex-diagnostico.js'];
+      const files=['index.html','app.js','styles.css','theme-portico.css','contracts.css','contracts.js','contract-template.js','contract-core.js','api-client.js','auth-ui.js','auth.css','diagnostics.css','commercial-config-ui.js','supplier-import-ui.js','diagnostic-admin.js','leads-admin.js','cliente.html','cliente.js','cliente.css','localities.js','solar-sizing-engine.js','money.js','pricing-config.js','pricing-engine.js','portico-diagnostico.html','portico-diagnostico.css','portico-diagnostico.js','landing.html','landing.css','landing.js','portico-solar.html','gotex.html','brand.css','brand.js','privacidade.html','gotex-diagnostico.html','gotex-diagnostico.css','gotex-diagnostico.js','simular.html','simulador.css','simulador.js'];
       const assets=['assets/portico-logo-horizontal-color.png','assets/portico-logo-horizontal-white.png','assets/portico-logo-horizontal-white-transparent.png','assets/portico-logo-vertical-color.png','assets/portico-logo-vertical-white.png','assets/portico-logo-vertical-white-transparent.png'];
-      const file=route==='/'?'landing.html':route==='/app'?'index.html':route==='/portico/diagnostico'?'portico-diagnostico.html':route==='/gotex/diagnostico'?'gotex-diagnostico.html':route==='/portico-solar'?'portico-solar.html':route==='/gotex'?'gotex.html':route==='/privacidade'?'privacidade.html':route.slice(1);
+      const file=route==='/'?'landing.html':route==='/app'?'index.html':route==='/portico/diagnostico'?'portico-diagnostico.html':route==='/gotex/diagnostico'?'gotex-diagnostico.html':route==='/portico-solar'?'portico-solar.html':route==='/gotex'?'gotex.html':route==='/privacidade'?'privacidade.html':route==='/simular'?'simular.html':route.slice(1);
       if(req.method!=='GET'||(!files.includes(file)&&!assets.includes(file)))throw fail('Não encontrado.',404);
       res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':file.endsWith('.png')?'image/png':'text/html; charset=utf-8');
       res.end(fs.readFileSync(path.join(__dirname,file)));

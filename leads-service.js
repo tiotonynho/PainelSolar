@@ -38,7 +38,10 @@ function createLeadService(db){
     if(!COMPANIES.includes(company))throw fail('Selecione uma empresa válida para o atendimento.');
     if(data.privacyAccepted!==undefined&&data.privacyAccepted!==true)throw fail('Confirme a finalidade do uso dos dados.');
     if(state&&state!=='OUTRO'&&!/^[A-Z]{2}$/.test(state))throw fail('Informe uma UF válida.');
-    if(name.length<2||name.length>120||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||!city||city.length>120)throw fail('Informe nome, e-mail e cidade válidos.');
+    // O e-mail pode ficar vazio quando há WhatsApp/telefone com DDD (ex.: simulador público).
+    const validEmail=/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&email.length<=254;
+    const reachableByPhone=!email&&phone.replace(/\D/g,'').length>=10;
+    if(name.length<2||name.length>120||!(validEmail||reachableByPhone)||!city||city.length>120)throw fail('Informe nome, e-mail (ou WhatsApp) e cidade válidos.');
     const id=crypto.randomUUID(),protocol=(company==='gotex'?'GT':'PS')+'-'+new Date().getFullYear()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase(),now=Date.now();
     db.prepare("INSERT INTO leads(id,name,email,phone,city,state,company,service,notes,source,protocol,created_at,ip,status,history,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'NEW','[]',?)").run(id,name,email,phone,city,state||null,company,service||null,notes||null,source,protocol,now,ip,now);
     return {id,protocol};
