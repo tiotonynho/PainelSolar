@@ -23,11 +23,58 @@ Depois acesse `http://127.0.0.1:8080`. No primeiro acesso, crie a conta administ
 - `/gotex` — página da GoTex e formulário de atendimento técnico
 - `/gotex/diagnostico` — diagnóstico técnico público da GoTex
 - `/portico/diagnostico` — diagnóstico energético público
+- `/simular` — simulador público de orçamento solar da Pórtico (link da bio do Instagram)
 - `/cliente.html#TOKEN` — proposta e contrato compartilhados com o cliente
 - `/privacidade` — política de privacidade do portal
 - `/app` — área interna comercial
 
 O schema inicial do Supplier Hub é aplicado automaticamente pelo servidor por meio das migrations em `migrations/`. Para criar os fornecedores, equipamentos e kits fictícios de desenvolvimento, execute `node catalog-seed.js`. O seed não cria preços ou ofertas comerciais.
+
+## Simulador público (`/simular`)
+
+Página mobile-first, sem login, pensada para o link da bio do Instagram da Pórtico Solar Energy (Florianópolis, Biguaçu e Palhoça/SC). O visitante informa nome, WhatsApp, cidade, valor médio da conta **ou** consumo médio em kWh, tipo de telhado e, opcionalmente, interesse em bateria/antiapagão. Antes de enviar, precisa aceitar o aviso de privacidade (LGPD).
+
+Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
+
+1. valida os campos (WhatsApp com DDD, cidade da lista ou "Outra cidade", consumo entre 80 e 20.000 kWh/mês, consentimento obrigatório e campo-armadilha contra robôs);
+2. aplica limite por IP (padrão: 8 simulações a cada 15 minutos; acima disso responde 429);
+3. converte a conta em kWh dividindo pela tarifa configurada e dimensiona com o `SolarSizingEngine`;
+4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY) para o custo de kit mínimo e máximo por Wp;
+5. grava um lead da Pórtico com origem `simulador`, que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
+6. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` com a mensagem pré-preenchida.
+
+O resultado é sempre uma estimativa. A página informa que o orçamento final depende de visita técnica. Bateria/antiapagão não entra no preço: o interesse é registrado no lead e o armazenamento é orçado na visita.
+
+### Premissas e configuração
+
+Os padrões ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os valores técnicos e as taxas repetem os padrões do formulário comercial (`index.html`):
+
+| Parâmetro | Padrão | Origem |
+| --- | --- | --- |
+| Tarifa (R$/kWh) | 1,15 | campo Tarifa do formulário comercial |
+| HSP (h/dia) | 5,1675 | média do perfil mensal do `SolarSizingEngine` |
+| Performance ratio | 0,74 | formulário comercial |
+| Módulo | 550 W | formulário comercial |
+| Ligação | bifásica (50 kWh de disponibilidade) | tabela do `SolarSizingEngine` |
+| Lucro / instalação / engenharia / impostos | 49% / 23,08% / 12% / 0% sobre o kit | formulário comercial (modo LEGACY) |
+| Custo do kit por Wp (mín./máx.) | **sem padrão** | precisa ser configurado |
+
+Enquanto o custo do kit por Wp não for configurado, o simulador mostra dimensionamento e economia, mas não exibe faixa de preço nem payback: a página informa que a faixa será enviada pelo WhatsApp. Não há preço inventado.
+
+Variáveis de ambiente (veja `.env.example`):
+
+- `SIMULADOR_WHATSAPP` — número que recebe as mensagens, com DDD (ex.: `48999990000`; o `55` é adicionado se faltar). Vazio: o botão do WhatsApp fica oculto e a página diz que a equipe vai chamar o cliente.
+- `SIMULADOR_TARIFA_KWH` — tarifa usada na conversão e na economia (padrão 1,15).
+- `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` — custo do kit em R$/Wp para os extremos da faixa. Configure os dois juntos.
+- `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
+
+O servidor não lê `.env` sozinho. Copie `.env.example` para `.env`, preencha e rode:
+
+```powershell
+node --env-file-if-exists=.env server.js
+```
+
+Depois acesse `http://127.0.0.1:8080/simular`. Atrás de proxy, o limite por IP enxerga o IP do proxy; nesse caso, ajuste o limite ou aplique a limitação também no proxy.
 
 ## Contas e equipe
 
@@ -106,4 +153,4 @@ A publicação e a contratação de serviços externos não foram realizadas.
 node --test tests/*.test.js
 ```
 
-Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar.
+Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP.
