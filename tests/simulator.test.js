@@ -12,12 +12,15 @@ const closeTo=(actual,expected,tolerance=1e-9)=>assert.ok(Math.abs(actual-expect
 // Parâmetros efetivos da praça SC (Celesc), no formato plano usado pelo cálculo.
 const sc=config=>Simulator.resolveSimulationConfig(config,'SC','CELESC');
 const average=values=>values.reduce((a,b)=>a+b,0)/values.length;
+// Tarifas com tributos calculadas "por dentro" (veja o teste das faturas).
+const SC_TARIFF=0.75975/(1-0.0075-0.0348)/(1-0.17),MG_TARIFF=0.90329/(1-0.0073-0.0337)/(1-0.18);
 
 test('configuração do simulador usa os padrões documentados e aceita variáveis de ambiente',()=>{
   const defaults=Simulator.loadSimulatorConfig({});
   assert.deepEqual(defaults.regionOrder,['SC','MG']);
-  assert.equal(defaults.distributors.CELESC.tariffPerKwh,SIMULATOR_DISTRIBUTORS.CELESC.tariffPerKwh);
-  assert.equal(defaults.distributors.CEMIG.tariffPerKwh,SIMULATOR_DISTRIBUTORS.CEMIG.tariffPerKwh);
+  closeTo(defaults.distributors.CELESC.tariffPerKwh,SC_TARIFF,1e-12);
+  closeTo(defaults.distributors.CEMIG.tariffPerKwh,MG_TARIFF,1e-12);
+  assert.equal(defaults.distributors.CELESC.tariffSource,'calculated');
   for(const id of ['SC','MG']){
     assert.equal(defaults.regions[id].kitCostPerWpMin,null);
     assert.equal(defaults.regions[id].whatsappNumber,'');
@@ -25,7 +28,8 @@ test('configuração do simulador usa os padrões documentados e aceita variáve
   }
   const custom=Simulator.loadSimulatorConfig({...priced,SIMULADOR_TARIFA_KWH:'0,98',SIMULADOR_WHATSAPP:'(48) 99999-0000'});
   assert.equal(custom.distributors.CELESC.tariffPerKwh,0.98,'nomes antigos valem para a Celesc');
-  assert.equal(custom.distributors.CEMIG.tariffPerKwh,SIMULATOR_DISTRIBUTORS.CEMIG.tariffPerKwh,'e não para a Cemig');
+  closeTo(custom.distributors.CEMIG.tariffPerKwh,MG_TARIFF,1e-12);
+  assert.equal(custom.distributors.CELESC.tariffSource,'configured');
   for(const id of ['SC','MG']){
     assert.equal(custom.regions[id].kitCostPerWpMin,2);assert.equal(custom.regions[id].kitCostPerWpMax,2.5);
     assert.equal(custom.regions[id].whatsappNumber,'5548999990000');
@@ -39,16 +43,16 @@ test('simulação converte a conta em kWh pela tarifa e usa o SolarSizingEngine 
   const config=Simulator.loadSimulatorConfig(priced);
   const input=Simulator.validateSimulatorInput(validInput,config);
   assert.equal(input.inputMode,'bill');
-  closeTo(input.consumptionKwh,460/1.15);
+  closeTo(input.consumptionKwh,460/SC_TARIFF);
   assert.equal(input.phone,'48999991111');
   const result=Simulator.simulate(input,config);
   const flat=sc(config);
-  const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:400,connectionType:'BIPHASIC',hsp:flat.hsp,monthlyHspProfile:flat.monthlyHspProfile,performanceRatio:config.performanceRatio,modulePowerWp:config.modulePowerWp});
+  const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:input.consumptionKwh,connectionType:'BIPHASIC',hsp:flat.hsp,monthlyHspProfile:flat.monthlyHspProfile,performanceRatio:config.performanceRatio,modulePowerWp:config.modulePowerWp});
   assert.equal(result.moduleCount,sizing.moduleCount);
   closeTo(result.installedKwp,sizing.installedDcPowerWp/1000);
   closeTo(result.monthlyGenerationKwh,sizing.estimatedMonthlyGenerationKwh);
   const compensated=Math.min(sizing.estimatedMonthlyGenerationKwh,sizing.compensableConsumptionKwh);
-  closeTo(result.monthlySavings,compensated*1.15,1e-6);
+  closeTo(result.monthlySavings,compensated*SC_TARIFF,1e-6);
   closeTo(result.annualSavings,result.monthlySavings*12,1e-6);
   const price=perWp=>PricingEngine.calculateLegacyPricing({kitCostCents:Math.round(sizing.installedDcPowerWp*perWp*100),legacyRates:config.legacyRates}).price.customerPrice/100;
   assert.equal(result.priceRange.min,Math.floor(price(2)/100)*100);
@@ -190,9 +194,9 @@ test('economia desconta o Fio B só da energia injetada e compensada',()=>{
   assert.equal(savings.selfConsumedKwh,120);
   closeTo(savings.injectedCompensatedKwh,260);
   closeTo(savings.fioBMonthlyCost,260*0.2);
-  closeTo(savings.monthlySavings,380*1.15-260*0.2,1e-9);
+  closeTo(savings.monthlySavings,380*SC_TARIFF-260*0.2,1e-9);
   const noFioB=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},sc(Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0'})));
-  assert.equal(noFioB.fioBApplied,false);closeTo(noFioB.monthlySavings,380*1.15);
+  assert.equal(noFioB.fioBApplied,false);closeTo(noFioB.monthlySavings,380*SC_TARIFF);
   const custom=Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0.2',SIMULADOR_SIMULTANEIDADE_PCT:'50'});
   closeTo(Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},sc(custom)).fioBMonthlyCost,(380-200)*0.2);
   const input=Simulator.validateSimulatorInput(validInput,config);
@@ -222,11 +226,11 @@ test('Fio B padrão vem da REH ANEEL 3.602/2026 (Celesc) com o fator de tributos
   assert.equal(config.fioBSource,'calculated');
   const withoutTaxes=414.04*(1-0.7595)/1000;
   closeTo(withoutTaxes,0.0996,0.0001);
-  closeTo(config.fioBPerKwh,withoutTaxes*1.15/0.75975,1e-12);
-  closeTo(config.fioBPerKwh,0.1507,0.0001);
+  closeTo(config.fioBPerKwh,withoutTaxes*SC_TARIFF/0.75975,1e-12);
+  closeTo(config.fioBPerKwh,0.1253,0.0001);
   assert.equal(config.fioBChargeRate,undefined,'sem percentual separado: a Tabela 4 já inclui a transição');
   const y2026=sc(Simulator.loadSimulatorConfig({SIMULADOR_CELESC_TUSD_COMPENSADA_PCT:'80,76'}));
-  closeTo(y2026.fioBPerKwh,414.04*(1-0.8076)/1000*1.15/0.75975,1e-12);
+  closeTo(y2026.fioBPerKwh,414.04*(1-0.8076)/1000*SC_TARIFF/0.75975,1e-12);
   const otherTariff=sc(Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_KWH:'1.00'}));
   closeTo(otherTariff.fioBPerKwh,withoutTaxes*1/0.75975,1e-12);
   assert.equal(sc(Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0,15'})).fioBPerKwh,0.15);
@@ -248,16 +252,16 @@ test('praça MG: cidades do Sul de Minas usam a Cemig, a irradiação de Alfenas
     assert.equal(input.region,'MG',city);assert.equal(input.state,'MG');assert.equal(input.distributor,'CEMIG');
   }
   const input=Simulator.validateSimulatorInput(mgInput,config);
-  closeTo(input.consumptionKwh,460/1.17);
+  closeTo(input.consumptionKwh,460/MG_TARIFF);
   const result=Simulator.simulate(input,config),flat=Simulator.resolveSimulationConfig(config,'MG','CEMIG');
-  assert.equal(result.distributorName,'Cemig');assert.equal(result.regionLabel,'Sul de Minas');assert.equal(result.tariffPerKwh,1.17);
+  assert.equal(result.distributorName,'Cemig');assert.equal(result.regionLabel,'Sul de Minas');closeTo(result.tariffPerKwh,MG_TARIFF);
   closeTo(result.assumptions.hsp,average([5.18,5.61,5.09,5.19,4.82,4.67,4.98,5.70,5.38,5.33,4.94,5.13]));
   const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:input.consumptionKwh,connectionType:'BIPHASIC',hsp:flat.hsp,monthlyHspProfile:flat.monthlyHspProfile,performanceRatio:0.74,modulePowerWp:550});
   assert.equal(result.moduleCount,sizing.moduleCount);
-  closeTo(result.fioB.perKwh,593.08/1000*(1-0.6608)*1.17/0.90329,1e-12);
+  closeTo(result.fioB.perKwh,593.08/1000*(1-0.6608)*MG_TARIFF/0.90329,1e-12);
   const message=Simulator.buildWhatsappMessage(input,result,'PS-1');
   assert.match(message,/Cidade: Alfenas\/MG/);assert.match(message,/Região: Sul de Minas/);
-  assert.match(Simulator.buildLeadNotes(input,result),/Tarifa usada: R\$ 1,17\/kWh \(Cemig\)/);
+  assert.match(Simulator.buildLeadNotes(input,result),/Tarifa usada: R\$ 1,15\/kWh \(Cemig\)/);
 });
 
 test('Cemig: TUSD compensada vem da REH 3.589/2026 (Fio B ÷ TUSD × transição) e a Celesc confere com a Tabela 4',()=>{
@@ -266,7 +270,6 @@ test('Cemig: TUSD compensada vem da REH 3.589/2026 (Fio B ÷ TUSD × transição
   closeTo(1-0.75*cemigShare,SIMULATOR_DISTRIBUTORS.CEMIG.tusdCompensatedRate,0.00005);
   const cemig=SIMULATOR_DISTRIBUTORS.CEMIG;
   closeTo(cemig.tariffWithoutTaxesPerKwh,(cemig.tusdB1PerMwh+cemig.teB1PerMwh)/1000,1e-9);
-  closeTo(cemig.tariffPerKwh,cemig.tariffWithoutTaxesPerKwh/(1-0.18)/(1-0.06),0.005);
   const config=Simulator.loadSimulatorConfig({SIMULADOR_CEMIG_TUSD_COMPENSADA_PCT:'72,87',SIMULADOR_CEMIG_TARIFA_KWH:'1,20'});
   assert.equal(config.distributors.CEMIG.tusdCompensatedRate,0.7287);assert.equal(config.distributors.CEMIG.tariffPerKwh,1.2);
   assert.equal(config.distributors.CELESC.tusdCompensatedRate,0.7595,'Celesc não muda');
@@ -310,4 +313,30 @@ test('rota pública grava lead de MG com cidade, UF e praça e usa o WhatsApp da
   assert.equal(byProtocol(scLead.data.protocol).region,'Grande Florianópolis');
   const search=await fetch(base+'/api/admin/leads?q=Sul%20de%20Minas',{headers:{cookie:admin}}).then(r=>r.json());
   assert.equal(search.total,2);
+});
+
+test('tarifa com tributos "por dentro" reproduz as faturas reais e respeita valor fixo',()=>{
+  // Fatura Cemig set/2026 (bandeira amarela): 0,92214 sem tributos → 1,17263918 com tributos.
+  closeTo(Simulator.calculateTariffWithTaxes({tariffWithoutTaxesPerKwh:0.92214,icmsRate:0.18,pisRate:0.0073,cofinsRate:0.0337}),1.17263918,1e-6);
+  // Sem bandeira, com a REH 3.589/2026.
+  closeTo(Simulator.loadSimulatorConfig({}).distributors.CEMIG.tariffPerKwh,1.14867,0.00001);
+  const celesc=Simulator.loadSimulatorConfig({}).distributors.CELESC;
+  assert.equal(celesc.icmsRate,0.17);assert.equal(celesc.pisRate,0.0075);assert.equal(celesc.cofinsRate,0.0348);
+  closeTo(celesc.tariffPerKwh,0.95579,0.00001);
+  const custom=Simulator.loadSimulatorConfig({SIMULADOR_CELESC_ICMS_PCT:'12',SIMULADOR_CEMIG_TARIFA_KWH:'1,20'});
+  closeTo(custom.distributors.CELESC.tariffPerKwh,0.75975/(1-0.0423)/(1-0.12),1e-12);
+  assert.equal(custom.distributors.CEMIG.tariffPerKwh,1.2);
+  closeTo(custom.distributors.CEMIG.fioBPerKwh,593.08/1000*(1-0.6608)*1.2/0.90329,1e-12);
+});
+
+test('iluminação pública configurada é descontada da conta antes de converter em kWh',()=>{
+  const config=Simulator.loadSimulatorConfig({SIMULADOR_MG_ILUMINACAO_PUBLICA:'62'});
+  assert.equal(config.regions.MG.publicLightingPerMonth,62);assert.equal(config.regions.SC.publicLightingPerMonth,0);
+  const mg=Simulator.validateSimulatorInput({...validInput,city:'Alfenas',billAmount:'500'},config);
+  closeTo(mg.consumptionKwh,(500-62)/MG_TARIFF);assert.equal(mg.publicLightingDeducted,62);
+  const scInput=Simulator.validateSimulatorInput({...validInput,billAmount:'500'},config);
+  closeTo(scInput.consumptionKwh,500/SC_TARIFF);assert.equal(scInput.publicLightingDeducted,0);
+  assert.match(Simulator.buildLeadNotes(mg,Simulator.simulate(mg,config)),/descontados R\$\s?62 de iluminação pública/);
+  const kwh=Simulator.validateSimulatorInput({...validInput,city:'Alfenas',billAmount:'',consumptionKwh:'300'},config);
+  assert.equal(kwh.consumptionKwh,300,'consumo em kWh não é afetado');
 });

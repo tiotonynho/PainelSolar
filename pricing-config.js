@@ -63,8 +63,10 @@ const SIMULATOR_DEFAULTS = Object.freeze({
 // TUSD compensada no SCEE (GD II): 1 − transição da Lei 14.300 × (TUSD Fio B ÷ TUSD).
 // A transição é 60% em 2026 e 75% em 2027; usamos 2027, mais conservador. Na Celesc
 // a fórmula reproduz a Tabela 4 da REH 3.602/2026 (80,76% e 75,95%).
-// tariffPerKwh é a tarifa com tributos usada para converter a conta em kWh e calcular
-// a economia. Revisar a cada reajuste anual de cada distribuidora.
+// Tarifa com tributos (converte a conta em kWh e calcula a economia), "por dentro",
+// como na fatura: sem tributos ÷ (1 − PIS − COFINS) ÷ (1 − ICMS). tariffPerKwh null =
+// calcular; um número fixo substitui o cálculo. Não inclui bandeira tarifária nem
+// iluminação pública. Revisar a cada reajuste anual de cada distribuidora.
 const SIMULATOR_DISTRIBUTORS = Object.freeze({
   CELESC: Object.freeze({
     name: 'Celesc',
@@ -76,8 +78,13 @@ const SIMULATOR_DISTRIBUTORS = Object.freeze({
     tariffWithoutTaxesPerKwh: 0.75975,
     // Tabela 4, 01/01/2027 a 21/06/2027 (80,76% até 31/12/2026). Fio B 132,79 R$/MWh.
     tusdCompensatedRate: 0.7595,
-    // Tarifa com tributos de referência do formulário comercial (fator implícito 1,514).
-    tariffPerKwh: 1.15,
+    // ICMS residencial em SC: 17% (Lei 10.297/1996, art. 19, I); 12% só nos primeiros
+    // 150 kWh (art. 19, III, a), que o simulador não aplica (consumo mínimo típico maior).
+    // PIS 0,75% e COFINS 3,48%: fatura Celesc de dez/2026. Resultado: ≈ 0,9558 R$/kWh.
+    icmsRate: 0.17,
+    pisRate: 0.0075,
+    cofinsRate: 0.0348,
+    tariffPerKwh: null,
     fioBPerKwh: null
   }),
   CEMIG: Object.freeze({
@@ -90,8 +97,13 @@ const SIMULATOR_DISTRIBUTORS = Object.freeze({
     tariffWithoutTaxesPerKwh: 0.90329,
     // TUSD Fio B 268,19 R$/MWh = 45,22% da TUSD: 72,87% em 2026 e 66,08% em 2027.
     tusdCompensatedRate: 0.6608,
-    // 0,90329 ÷ (1 − ICMS 18%) ÷ (1 − PIS/COFINS 6% estimado) = 1,1719 (fator 1,297).
-    tariffPerKwh: 1.17,
+    // ICMS 18% (Decreto MG 48.456/2022); PIS 0,73% e COFINS 3,37% da fatura Cemig de
+    // set/2026, que este cálculo reproduz (0,92214 com bandeira amarela → 1,17264).
+    // Sem bandeira: 0,90329 ÷ 0,959 ÷ 0,82 ≈ 1,1487 R$/kWh.
+    icmsRate: 0.18,
+    pisRate: 0.0073,
+    cofinsRate: 0.0337,
+    tariffPerKwh: null,
     fioBPerKwh: null
   }),
   DMED: Object.freeze({
@@ -104,8 +116,11 @@ const SIMULATOR_DISTRIBUTORS = Object.freeze({
     tariffWithoutTaxesPerKwh: 0.70388,
     // TUSD Fio B 224,88 R$/MWh = 46,49% da TUSD: 72,11% em 2026 e 65,14% em 2027.
     tusdCompensatedRate: 0.6514,
-    // Mesmo fator de tributos estimado de MG: 0,70388 × 1,297 = 0,913.
-    tariffPerKwh: 0.91,
+    // Mesmos tributos da fatura Cemig (ICMS 18%, PIS/COFINS de MG estimados): ≈ 0,8951.
+    icmsRate: 0.18,
+    pisRate: 0.0073,
+    cofinsRate: 0.0337,
+    tariffPerKwh: null,
     fioBPerKwh: null
   })
 });

@@ -74,7 +74,8 @@ Os padrões gerais ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os val
 
 | Parâmetro | Padrão | Origem |
 | --- | --- | --- |
-| Tarifa com tributos (R$/kWh) | Celesc 1,15; Cemig 1,17 | veja "Distribuidoras e Fio B" |
+| Tarifa com tributos (R$/kWh) | Celesc ≈ 0,9558; Cemig ≈ 1,1487 | calculada com ICMS, PIS e COFINS; veja "Distribuidoras e Fio B" |
+| Iluminação pública descontada da conta | 0 (não desconta) | `SIMULADOR_<PRAÇA>_ILUMINACAO_PUBLICA`; veja "Valor da conta e iluminação pública" |
 | HSP (h/dia) | SC 4,47; MG 5,17 | CRESESB SunData, por praça |
 | Performance ratio | 0,74 | formulário comercial |
 | Módulo | 550 W | formulário comercial |
@@ -100,25 +101,34 @@ As distribuidoras ficam em `SIMULATOR_DISTRIBUTORS`, em `pricing-config.js`. Val
 | TUSD Fio B (R$/MWh) | 132,79 (32,07% da TUSD) | 268,19 (45,22% da TUSD) | 224,88 (46,49% da TUSD) |
 | TUSD compensada no SCEE, GD II, 2026 | 80,76% | 72,87% | 72,11% |
 | TUSD compensada no SCEE, GD II, 2027 (usada) | 75,95% | 66,08% | 65,14% |
-| Tarifa com tributos usada (R$/kWh) | 1,15 | 1,17 (estimada) | 0,91 (estimada) |
-| Fio B com tributos (R$/kWh, calculado) | ≈ 0,151 | ≈ 0,261 | ≈ 0,218 |
+| ICMS / PIS / COFINS | 17% / 0,75% / 3,48% | 18% / 0,73% / 3,37% | 18% / 0,73% / 3,37% (estimados, iguais aos da Cemig) |
+| Tarifa com tributos calculada (R$/kWh) | ≈ 0,9558 | ≈ 1,1487 | ≈ 0,8951 |
+| Fio B com tributos (R$/kWh, calculado) | ≈ 0,125 | ≈ 0,256 | ≈ 0,214 |
 | Próxima revisão | agosto de 2027 | maio de 2027 | novembro de 2027 |
 
 **TUSD compensada.** A Tabela 4 da REH da Celesc traz o percentual da TUSD usado no faturamento da energia compensada no SCEE. Esse percentual é 1 − (transição da Lei 14.300 × TUSD Fio B ÷ TUSD), com transição de 60% em 2026 e 75% em 2027; a fórmula reproduz exatamente os valores da Celesc (80,76% e 75,95%). Para a Cemig e a DMED, a tabela equivalente da REH não pôde ser baixada (o site da ANEEL bloqueia o acesso automático); o percentual foi calculado pela mesma fórmula com o componente TUSD Fio B oficial. **Confira na tabela da REH quando tiver acesso ao PDF.** O padrão usa o valor de 2027, mais conservador e que cobre a maior parte do período de retorno. Esse percentual já incorpora a transição da lei, por isso não há percentual separado do Fio B.
 
-**Tarifa com tributos.** A tarifa com tributos converte o valor da conta em kWh e calcula a economia:
+**Tarifa com tributos.** Converte o valor da conta em kWh e calcula a economia. É calculada "por dentro", como na fatura, sem bandeira tarifária:
 
-- Celesc: 1,15 R$/kWh, a tarifa de referência do formulário comercial. O fator implícito sobre a tarifa sem tributos é 1,15 ÷ 0,75975 = 1,514, maior do que só ICMS e PIS/COFINS explicariam (cerca de 1,28 com ICMS de 17%), e convém conferi-lo com uma fatura recente.
-- Cemig: 0,90329 ÷ (1 − ICMS 18%) ÷ (1 − PIS/COFINS 6%) = 1,1719, arredondado para 1,17 R$/kWh (fator 1,297). O ICMS de 18% para consumo residencial em MG é o do Decreto estadual nº 48.456/2022. O PIS/COFINS varia mês a mês; 6% é uma estimativa. **Confira com uma fatura recente da Cemig** e ajuste `SIMULADOR_CEMIG_TARIFA_KWH` se precisar.
-- DMED: mesmo fator estimado de MG, 0,70388 × 1,297 = 0,913, arredondado para 0,91.
+```text
+tarifa com tributos = tarifa sem tributos ÷ (1 − PIS − COFINS) ÷ (1 − ICMS)
+```
 
-**Fio B por kWh.** A tarifa do simulador inclui tributos e a da ANEEL não, então o Fio B recebe o mesmo fator implícito de cada distribuidora:
+- **Cemig:** ICMS 18% (Decreto MG nº 48.456/2022), PIS 0,73% e COFINS 3,37%, tirados de uma fatura residencial B1 de Alfenas, set/2026. A fórmula reproduz a fatura: 0,92214 (tarifa com bandeira amarela) ÷ 0,959 ÷ 0,82 = 1,17264, igual ao preço unitário cobrado (1,17263918). A diferença 0,92214 − 0,90329 = 0,01885 é a bandeira amarela; sem bandeira, a tarifa da REH dá 0,90329 ÷ 0,959 ÷ 0,82 ≈ 1,1487 R$/kWh.
+- **Celesc:** ICMS 17% para consumo residencial (Lei estadual nº 10.297/1996, art. 19, I; RICMS/SC, art. 26, I). Nos primeiros 150 kWh de consumo domiciliar a alíquota é 12% (art. 19, III, "a"). O simulador usa 17%, porque a maior parte das simulações fica acima de 150 kWh e isso dá a tarifa menor e a estimativa mais conservadora de consumo. PIS 0,75% e COFINS 3,48% vêm de uma fatura Celesc de dez/2026. Resultado: 0,75975 ÷ 0,9577 ÷ 0,83 ≈ 0,9558 R$/kWh. **Antes era 1,15 fixo** (fator 1,514 sem origem documentada).
+- A fatura Celesc usada é **rural (B2)**, com ICMS de 12%. Os valores sem tributos (TE 0,345710 e TUSD 0,414040) são iguais aos do B1 na REH 3.602. O preço com tributos da fatura (0,885228, fator 1,165) fica cerca de 1,8% abaixo do que a fórmula dá com ICMS 12% e PIS/COFINS 4,23% (0,9015). A diferença bate com um PIS/COFINS efetivo de cerca de 2,5% naquele mês. Vale conferir com uma fatura residencial B1 da Celesc.
+- **DMED:** sem fatura conferida; usa ICMS 18% e o PIS/COFINS da Cemig.
+- Para fixar a tarifa sem calcular, use `SIMULADOR_<D>_TARIFA_KWH`. Para trocar só os tributos, use `SIMULADOR_<D>_ICMS_PCT`, `SIMULADOR_<D>_PIS_PCT` e `SIMULADOR_<D>_COFINS_PCT`. O PIS/COFINS muda todo mês; revise de vez em quando com uma fatura recente.
+
+**Fio B por kWh.** A tarifa do simulador inclui tributos e a da ANEEL não, então o Fio B recebe o mesmo fator de tributos de cada distribuidora:
 
 ```text
 Fio B com tributos = TUSD / 1000 × (1 − TUSD compensada) × (tarifa com tributos ÷ tarifa sem tributos)
-Celesc: 414,04 / 1000 × (1 − 0,7595) × (1,15 ÷ 0,75975) ≈ 0,0996 × 1,514 ≈ 0,151 R$/kWh
-Cemig:  593,08 / 1000 × (1 − 0,6608) × (1,17 ÷ 0,90329) ≈ 0,2012 × 1,295 ≈ 0,261 R$/kWh
+Celesc: 414,04 / 1000 × (1 − 0,7595) × 1,258 ≈ 0,0996 × 1,258 ≈ 0,125 R$/kWh
+Cemig:  593,08 / 1000 × (1 − 0,6608) × 1,272 ≈ 0,2012 × 1,272 ≈ 0,256 R$/kWh
 ```
+
+**Valor da conta e iluminação pública.** Quando o cliente informa o valor da conta, o simulador divide esse valor pela tarifa com tributos para estimar o consumo. A conta também traz a contribuição de iluminação pública (COSIP/CIP), que não é energia: nas faturas conferidas, R$ 61,97 em Alfenas e R$ 41,78 na Celesc. Por padrão o simulador **não desconta** esse valor, então superestima um pouco o consumo e o sistema. Para descontar uma estimativa fixa por mês, use `SIMULADOR_SC_ILUMINACAO_PUBLICA` e `SIMULADOR_MG_ILUMINACAO_PUBLICA` (ou `SIMULADOR_ILUMINACAO_PUBLICA` para as duas). O valor descontado aparece no lead e na mensagem do WhatsApp. Quando o cliente informa o consumo em kWh, nada é descontado. Bandeiras amarela ou vermelha também aumentam a conta; o simulador usa a tarifa sem bandeira.
 
 O código faz a conta a partir dos parâmetros. **Revise os valores a cada reajuste anual de cada distribuidora** e, ao virar o ano, confira o percentual de TUSD compensada.
 
@@ -135,10 +145,12 @@ Por praça (geral ou com `SC_`/`MG_`):
 - `SIMULADOR_IMPOSTO_PCT` (ou `SIMULADOR_SC_IMPOSTO_PCT`, `SIMULADOR_MG_IMPOSTO_PCT`) — imposto em % aplicado só no simulador (padrão 0), por dentro do preço final: preço = base / (1 − imposto). Não altera a taxa do formulário comercial nem das propostas internas.
 - `SIMULADOR_SC_HSP`, `SIMULADOR_MG_HSP` — HSP médio da praça em h/dia, se quiser substituir o do CRESESB.
 - `SIMULADOR_SC_CIDADES`, `SIMULADOR_MG_CIDADES` — lista de cidades da praça (veja "Praças e cidades").
+- `SIMULADOR_ILUMINACAO_PUBLICA`, `SIMULADOR_SC_ILUMINACAO_PUBLICA`, `SIMULADOR_MG_ILUMINACAO_PUBLICA` — estimativa da iluminação pública em R$/mês, descontada do valor da conta (padrão 0).
 
 Por distribuidora (`CELESC`, `CEMIG` ou `DMED` no lugar de `<D>`):
 
-- `SIMULADOR_<D>_TARIFA_KWH` — tarifa com tributos usada na conversão e na economia.
+- `SIMULADOR_<D>_ICMS_PCT`, `SIMULADOR_<D>_PIS_PCT`, `SIMULADOR_<D>_COFINS_PCT` — tributos usados para calcular a tarifa com tributos.
+- `SIMULADOR_<D>_TARIFA_KWH` — opcional: tarifa com tributos fixa, que substitui o cálculo.
 - `SIMULADOR_<D>_TUSD_B1_MWH` — TUSD B1 convencional residencial em R$/MWh, sem tributos.
 - `SIMULADOR_<D>_TUSD_COMPENSADA_PCT` — percentual da TUSD compensada no SCEE.
 - `SIMULADOR_<D>_TARIFA_SEM_TRIBUTOS_KWH` — tarifa B1 sem tributos, TUSD + TE.
