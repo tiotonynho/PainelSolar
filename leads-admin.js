@@ -9,13 +9,16 @@
   const node=(tag,text,className)=>{const item=document.createElement(tag);if(text!==undefined)item.textContent=text;if(className)item.className=className;return item;};
   const message=value=>{$('#leadListMessage').textContent=value||'';};
   const me=()=>window.SolarAuth?.user||null;
+  // Empresa que responde pelo lead (gravada pelo simulador): GoTex IT Ltda em SC, Pórtico em MG.
+  const responsible=lead=>lead.responsibleCompany?lead.responsibleCompany+(lead.responsibleCnpj?' · CNPJ '+lead.responsibleCnpj:''):'';
   const place=lead=>[lead.city,lead.state].filter(Boolean).join('/');
   function badge(status){return node('span',labels[status]||status,'diagnostic-status lead-status-'+String(status).toLowerCase());}
   function whatsappUrl(lead){
     let digits=String(lead.phone||'').replace(/\D/g,'');
     if(digits.length<10)return null;
     if(!digits.startsWith('55')||digits.length<=11)digits='55'+digits;
-    const company=companies[lead.company]||'nossa equipe';
+    const brand=companies[lead.company]||'nossa equipe';
+    const company=lead.responsibleCompany&&!lead.responsibleCompany.startsWith('Pórtico')?`${brand} (${lead.responsibleCompany})`:brand;
     const text=`Olá, ${lead.name.split(' ')[0]}! Aqui é ${me()?.name||'a equipe'} da ${company}. Recebemos sua solicitação (${lead.protocol}) e gostaria de conversar sobre o seu projeto.`;
     return 'https://wa.me/'+digits+'?text='+encodeURIComponent(text);
   }
@@ -23,7 +26,7 @@
   function updateBadge(count){const target=$('#leadsBadge');target.hidden=!count;target.textContent=count>99?'99+':String(count||'');}
   function row(lead){
     const tr=node('tr');tr.tabIndex=0;tr.dataset.id=lead.id;if(lead.id===selected)tr.className='is-selected';
-    const contact=node('td');contact.append(node('strong',lead.name),node('small',' · '+(companies[lead.company]||lead.company)));
+    const contact=node('td');contact.append(node('strong',lead.name),node('small',' · '+(companies[lead.company]||lead.company)+(lead.responsibleCompany&&!lead.responsibleCompany.startsWith('Pórtico')?' · '+lead.responsibleCompany:'')));
     tr.append(node('td',lead.protocol),contact,node('td',place(lead)),node('td',date(lead.createdAt)));
     const status=node('td');status.append(badge(lead.status));tr.append(status);
     tr.onclick=()=>loadDetail(lead.id);tr.onkeydown=event=>{if(event.key==='Enter')loadDetail(lead.id);};
@@ -88,7 +91,7 @@
     header.append(heading,badge(lead.status));panel.append(header);
 
     const metrics=node('div',undefined,'diagnostic-metrics');
-    metrics.append(metric('E-mail',lead.email,'mailto:'+lead.email),metric('Telefone / WhatsApp',lead.phone,lead.phone?(lead.source==='simulador'?'https://wa.me/55'+lead.phone.replace(/\D/g,''):'tel:'+lead.phone.replace(/[^\d+]/g,'')):null),metric('Serviço',lead.service),...(lead.region?[metric('Praça',lead.region)]:[]),metric('Responsável',lead.assignedName||'Sem responsável'));
+    metrics.append(metric('E-mail',lead.email,'mailto:'+lead.email),metric('Telefone / WhatsApp',lead.phone,lead.phone?(lead.source==='simulador'?'https://wa.me/55'+lead.phone.replace(/\D/g,''):'tel:'+lead.phone.replace(/[^\d+]/g,'')):null),metric('Serviço',lead.service),...(lead.region?[metric('Praça',lead.region)]:[]),...(lead.responsibleCompany?[metric('Empresa responsável',responsible(lead))]:[]),metric('Responsável',lead.assignedName||'Sem responsável'));
     panel.append(metrics);
     if(lead.notes){const notes=node('div',undefined,'lead-notes');notes.append(node('small','Mensagem do cliente'),node('p',lead.notes));panel.append(notes);}
 

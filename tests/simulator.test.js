@@ -367,3 +367,63 @@ test('iluminação pública: 15% da conta descontados por padrão, configurável
   assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_ILUMINACAO_PUBLICA_PCT:'0'}).regions.MG.publicLightingRate,0);
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_SC_ILUMINACAO_PUBLICA_PCT:'100'}),/menor que 100/);
 });
+
+test('empresa por praça: SC é a Pórtico operada pela GoTex IT Ltda, com CNPJ válido; MG é a Pórtico, sem CNPJ',()=>{
+  assert.equal(Simulator.isValidCnpj('60.553.533/0001-22'),true);
+  assert.equal(Simulator.isValidCnpj('60553533000122'),true);
+  for(const wrong of ['60.553.533/0001-23','60.553.533/0001-12','60.553.534/0001-22','11.111.111/1111-11','6055353300012'])assert.equal(Simulator.isValidCnpj(wrong),false,wrong);
+  const config=Simulator.loadSimulatorConfig({});
+  const scCompany=config.regions.SC.company,mgCompany=config.regions.MG.company;
+  assert.equal(scCompany.identification,'Pórtico Solar Energy, unidade SC, operada por GoTex IT Ltda, CNPJ 60.553.533/0001-22');
+  assert.equal(scCompany.legalName,'GoTex IT Ltda');
+  assert.equal(mgCompany.identification,'Pórtico Solar Energy');
+  assert.equal(mgCompany.cnpj,'');
+  // CNPJ configurável, normalizado e conferido pelos dígitos verificadores.
+  assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_MG_EMPRESA_CNPJ:'60553533000122'}).regions.MG.company.identification,'Pórtico Solar Energy, CNPJ 60.553.533/0001-22');
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_SC_EMPRESA_CNPJ:'60.553.533/0001-23'}),/CNPJ inválido/);
+  // Marca operada por outra empresa exige CNPJ (transparência do CDC).
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_MG_EMPRESA_RAZAO_SOCIAL:'Outra Empresa Ltda'}),/Configure SIMULADOR_MG_EMPRESA_CNPJ/);
+  assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_SC_EMPRESA_CNPJ:'',SIMULADOR_MG_EMPRESA_CNPJ:''}).regions.SC.company.cnpj,'60.553.533/0001-22','vazia mantém o padrão');
+  const renamed=Simulator.loadSimulatorConfig({SIMULADOR_SC_EMPRESA_RAZAO_SOCIAL:'Outra Empresa Ltda',SIMULADOR_SC_EMPRESA_NOME_WHATSAPP:'Pórtico SC'});
+  assert.equal(renamed.regions.SC.company.identification,'Pórtico Solar Energy, unidade SC, operada por Outra Empresa Ltda, CNPJ 60.553.533/0001-22');
+  // Resultado e mensagem do WhatsApp identificam a empresa da praça.
+  const scInput=Simulator.validateSimulatorInput(validInput,config),scResult=Simulator.simulate(scInput,config);
+  assert.equal(scResult.company.identification,scCompany.identification);
+  assert.ok(Simulator.buildWhatsappMessage(scInput,scResult,'PS-1').startsWith('Olá, Pórtico Solar, unidade SC (GoTex IT)! Fiz a simulação'));
+  const mgInput=Simulator.validateSimulatorInput({...validInput,city:'Alfenas'},config),mgResult=Simulator.simulate(mgInput,config);
+  assert.equal(mgResult.company.legalName,'Pórtico Solar Energy');
+  assert.ok(Simulator.buildWhatsappMessage(mgInput,mgResult,'PS-2').startsWith('Olá, Pórtico Solar! Fiz a simulação'));
+});
+
+test('rota pública grava a empresa responsável no lead e identifica as empresas no simulador e na privacidade',async t=>{
+  const dir=path.join(__dirname,'tmp','simulator-company-'+crypto.randomUUID());fs.mkdirSync(dir,{recursive:true});
+  const server=createServer({dataDir:dir,simulatorConfig:Simulator.loadSimulatorConfig(priced)});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const post=(route,data)=>fetch(base+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(async r=>({status:r.status,data:await r.json()}));
+  const sc=await post('/api/public/simulador',validInput),mg=await post('/api/public/simulador',{...validInput,city:'Alfenas'});
+  assert.equal(sc.status,201);assert.equal(mg.status,201);
+  assert.equal(sc.data.simulation.company.identification,'Pórtico Solar Energy, unidade SC, operada por GoTex IT Ltda, CNPJ 60.553.533/0001-22');
+  assert.match(sc.data.whatsappMessage,/^Olá, Pórtico Solar, unidade SC \(GoTex IT\)!/);
+  // O formulário público do portal não escolhe a empresa responsável.
+  const portal=await post('/api/leads',{name:'Bia',email:'bia@example.com',city:'Florianópolis',company:'portico',responsibleCompany:'Falsa Ltda',responsibleCnpj:'00.000.000/0000-00'});
+  assert.equal(portal.status,201);
+  const admin=(await fetch(base+'/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Admin',email:'admin@example.com',password:'admin-password-123'})})).headers.get('set-cookie').split(';')[0];
+  const leads=(await fetch(base+'/api/admin/leads?pageSize=10',{headers:{cookie:admin}}).then(r=>r.json())).items;
+  const byProtocol=protocol=>leads.find(item=>item.protocol===protocol);
+  assert.equal(byProtocol(sc.data.protocol).responsibleCompany,'GoTex IT Ltda');
+  assert.equal(byProtocol(sc.data.protocol).responsibleCnpj,'60.553.533/0001-22');
+  assert.equal(byProtocol(sc.data.protocol).company,'portico');
+  assert.equal(byProtocol(mg.data.protocol).responsibleCompany,'Pórtico Solar Energy');
+  assert.equal(byProtocol(mg.data.protocol).responsibleCnpj,'');
+  assert.equal(byProtocol(portal.data.protocol).responsibleCompany,'');
+  const config=await fetch(base+'/api/public/simulador/config').then(r=>r.json());
+  assert.equal(config.regions.find(region=>region.id==='SC').company.legalName,'GoTex IT Ltda');
+  assert.equal(config.footer,'Grande Florianópolis (SC): Pórtico Solar Energy, unidade SC, operada por GoTex IT Ltda, CNPJ 60.553.533/0001-22 · Sul de Minas (MG): Pórtico Solar Energy');
+  const page=await fetch(base+'/simular').then(r=>r.text());
+  assert.ok(page.includes('operada por GoTex IT Ltda, CNPJ 60.553.533/0001-22'));assert.ok(!page.includes('<!--SIMULADOR_EMPRESAS-->'));
+  const privacy=await fetch(base+'/privacidade').then(r=>r.text());
+  assert.match(privacy,/Quem é o controlador dos dados/);
+  assert.match(privacy,/Grande Florianópolis \(SC\): <strong>GoTex IT Ltda<\/strong>, CNPJ 60\.553\.533\/0001-22/);
+  assert.match(privacy,/Sul de Minas \(MG\): <strong>Pórtico Solar Energy<\/strong>\./);
+});

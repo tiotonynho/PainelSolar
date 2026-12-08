@@ -73,7 +73,7 @@
     </fieldset>
     <div class="sim-hp" aria-hidden="true"><label>Não preencha<input name="website" tabindex="-1" autocomplete="off"></label></div>
     <div class="sim-privacy">
-      <label class="sim-check"><input type="checkbox" name="privacyAccepted" required> <span>Concordo que a Pórtico Solar Energy use meu nome, WhatsApp, cidade e dados de consumo para calcular esta simulação e entrar em contato sobre o orçamento. Não vendemos nem compartilhamos seus dados. Posso pedir a exclusão a qualquer momento. <a href="/privacidade" target="_blank" rel="noopener">Política de privacidade</a>.</span></label>
+      <label class="sim-check"><input type="checkbox" name="privacyAccepted" required> <span>Concordo que a <span id="simController">empresa que atende a minha região (identificada no rodapé)</span> use meu nome, WhatsApp, cidade e dados de consumo para calcular esta simulação e entrar em contato sobre o orçamento. Não vendemos nem compartilhamos seus dados. Posso pedir a exclusão a qualquer momento. <a href="/privacidade" target="_blank" rel="noopener">Política de privacidade</a>.</span></label>
     </div>
     <button class="brand-button sim-submit" type="submit">Ver minha simulação <span>→</span></button>
     <p class="form-status" id="simStatus" role="status" aria-live="polite"></p>
@@ -90,6 +90,7 @@
       <div><small>Economia anual</small><strong data-out="annualSavings"></strong></div>
       <div><small>Retorno simples</small><strong data-out="payback"></strong></div>
     </div>
+    <p class="sim-company" id="simCompany"></p>
     <div class="sim-price">
       <small>Faixa de investimento estimada</small>
       <strong data-out="price"></strong>
@@ -101,7 +102,7 @@
     <button class="sim-again" type="button" id="simAgain">Fazer nova simulação</button>
   </section>
 </main>
-<footer class="brand-footer sim-footer"><img src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy" width="140"><span>Pórtico Solar Energy · Grande Florianópolis (SC) e Sul de Minas (MG)</span><a href="/privacidade">Privacidade</a></footer>
+<footer class="brand-footer sim-footer"><img src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy" width="140"><span class="sim-footer-company" id="simFooterCompany"><!--SIMULADOR_EMPRESAS--></span><a href="/privacidade">Privacidade</a></footer>
 <script src="simulador.js"></script>
 </body>
 </html>

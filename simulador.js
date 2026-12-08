@@ -9,7 +9,15 @@
   const num=(value,digits=0)=>value.toLocaleString('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 
   // Cidades por região vêm de /api/public/simulador/config (lista configurável no servidor).
-  let regions=[];
+  let regions=[],footerText='';
+  // Identificação da empresa: em SC, a marca Pórtico é operada pela GoTex IT Ltda (CDC).
+  const controllerDefault=$('#simController').textContent;
+  function syncCompany(){
+    const region=regions.find(item=>item.id===form.elements.region.value);
+    const company=region?.company;
+    $('#simController').textContent=company?`${company.legalName}${company.cnpj?`, CNPJ ${company.cnpj}`:''}`:controllerDefault;
+    if(footerText)$('#simFooterCompany').textContent=company?company.identification:footerText;
+  }
   function fillCities(){
     const city=form.elements.city,region=regions.find(item=>item.id===form.elements.region.value),previous=city.value;
     city.replaceChildren(new Option(region?'Selecione':'Escolha a região primeiro',''));
@@ -22,9 +30,10 @@
     const select=form.elements.region,current=select.value;
     select.replaceChildren(new Option('Selecione',''),...regions.map(region=>new Option(`${region.label} (${region.state})`,region.id)));
     if(regions.some(region=>region.id===current))select.value=current;
-    fillCities();syncFields();
+    footerText=config.footer||$('#simFooterCompany').textContent;
+    fillCities();syncFields();syncCompany();
   }).catch(()=>{status.className='form-status error';status.textContent='Não foi possível carregar as cidades. Recarregue a página.';});
-  form.elements.region.addEventListener('change',fillCities);
+  form.elements.region.addEventListener('change',()=>{fillCities();syncCompany();});
 
   function syncFields(){
     const mode=form.elements.inputMode.value;
@@ -94,6 +103,7 @@
     price.textContent=s.priceRange?`${brl(s.priceRange.min)} a ${brl(s.priceRange.max)}`:'Informamos a faixa de investimento pelo WhatsApp, junto com a análise do seu imóvel.';
     out('tariff').textContent=`tarifa de referência de R$ ${num(s.tariffPerKwh,2)}/kWh${s.distributorName?` (${s.distributorName})`:''}, com ligação ${({MONOPHASIC:'monofásica',BIPHASIC:'bifásica',TRIPHASIC:'trifásica'})[s.connectionType]}`;
     out('fioB').textContent=s.fioB.applied?`A economia já desconta o Fio B (Lei 14.300) sobre a energia injetada na rede: cerca de ${brl(s.fioB.monthlyCost)}/mês.`:'A economia ainda não desconta o Fio B (Lei 14.300), que reduz um pouco o valor real.';
+    $('#simCompany').textContent=s.company?`Fornecedor: ${s.company.identification}.`:'';
     $('#simBatteryNote').classList.toggle('sim-hidden',!s.wantsBattery);
     const whatsapp=$('#simWhatsapp');
     if(data.whatsappUrl){whatsapp.href=data.whatsappUrl;whatsapp.classList.remove('sim-hidden');}

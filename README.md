@@ -41,7 +41,7 @@ Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
 3. identifica a praça e a distribuidora da cidade, converte a conta em kWh pela tarifa dessa distribuidora e dimensiona com o `SolarSizingEngine`, usando a irradiação da praça;
 4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY, sem imposto sobre o kit) para o custo de kit mínimo e máximo por Wp da praça e acrescenta o imposto da praça por dentro do preço final, com a mesma fórmula do `PricingEngine` para a base `CUSTOMER_PRICE`: imposto = base × t / (1 − t), ou seja, preço = base / (1 − t);
 5. calcula a economia descontando o Fio B (Lei 14.300) da distribuidora: da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga o Fio B por kWh (veja "Distribuidoras e Fio B" abaixo);
-6. grava um lead da Pórtico com origem `simulador`, cidade, UF e praça (coluna `region`, por exemplo "Sul de Minas"), que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
+6. grava um lead da Pórtico com origem `simulador`, cidade, UF, praça (coluna `region`, por exemplo "Sul de Minas") e empresa responsável (GoTex IT Ltda em SC, Pórtico Solar Energy em MG; veja "Empresa responsável por praça"), que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
 7. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` para o WhatsApp **da praça**, com a mensagem pré-preenchida.
 
 O resultado é sempre uma estimativa. A página informa que o orçamento final depende de visita técnica. Bateria/antiapagão não entra no preço: o interesse é registrado no lead e o armazenamento é orçado na visita.
@@ -67,6 +67,28 @@ SIMULADOR_MG_CIDADES=Alfenas, Machado, Três Pontas, Varginha, Poços de Caldas=
 ```
 
 A mesma cidade não pode estar nas duas praças.
+
+### Empresa responsável por praça
+
+O dono tem duas empresas. Em SC, o simulador anuncia a marca **Pórtico Solar Energy**, mas quem atende e assina os contratos é a **GoTex IT Ltda**. Pelo Código de Defesa do Consumidor, o cliente sabe quem é o fornecedor desde o primeiro contato. A identificação fica em `company`, em cada praça de `SIMULATOR_REGIONS`:
+
+| Praça | Identificação | Mensagem do WhatsApp |
+| --- | --- | --- |
+| SC | Pórtico Solar Energy, unidade SC, operada por GoTex IT Ltda, CNPJ 60.553.533/0001-22 | "Olá, Pórtico Solar, unidade SC (GoTex IT)!" |
+| MG | Pórtico Solar Energy (sem CNPJ por enquanto) | "Olá, Pórtico Solar!" |
+
+Onde aparece:
+
+- **Rodapé do `/simular`**: cita as duas praças (montado pelo servidor, visível antes de qualquer interação). Ao escolher a região, o rodapé mostra só a identificação daquela praça.
+- **Aviso de consentimento**: ao escolher a região, o texto passa a dizer qual empresa (razão social e CNPJ) vai usar os dados.
+- **Resultado da simulação**: linha "Fornecedor: …".
+- **Mensagem pronta do WhatsApp**: a saudação usa o nome de WhatsApp da praça.
+- **`/privacidade`**: seção "Quem é o controlador dos dados", por praça (em SC, GoTex IT Ltda com o CNPJ).
+- **Leads**: o simulador grava a empresa responsável (`responsible_company` e `responsible_cnpj`), que aparece em **Leads** no painel. O formulário público do portal não consegue preencher esses campos. Leads antigos ficam sem a informação.
+
+O CNPJ é conferido pelos dígitos verificadores ao subir o servidor: um CNPJ inválido impede o início, para não publicar um número errado. Uma marca operada por outra empresa (razão social diferente da marca) exige CNPJ. O CNPJ da GoTex IT Ltda, 60.553.533/0001-22, confere.
+
+Para trocar sem mexer no código, use `SIMULADOR_<PRAÇA>_EMPRESA_MARCA`, `_UNIDADE`, `_RAZAO_SOCIAL`, `_CNPJ` e `_NOME_WHATSAPP` (por exemplo, `SIMULADOR_MG_EMPRESA_CNPJ` quando a unidade de MG tiver CNPJ). Vazio mantém o padrão.
 
 ### Premissas e configuração
 
@@ -150,6 +172,7 @@ Por praça (geral ou com `SC_`/`MG_`):
 - `SIMULADOR_SC_HSP`, `SIMULADOR_MG_HSP` — HSP médio da praça em h/dia, se quiser substituir o do CRESESB.
 - `SIMULADOR_SC_CIDADES`, `SIMULADOR_MG_CIDADES` — lista de cidades da praça (veja "Praças e cidades").
 - `SIMULADOR_ILUMINACAO_PUBLICA_PCT`, `SIMULADOR_SC_ILUMINACAO_PUBLICA_PCT`, `SIMULADOR_MG_ILUMINACAO_PUBLICA_PCT` — percentual da conta estimado como iluminação pública e descontado antes da conversão em kWh (padrão 15).
+- `SIMULADOR_SC_EMPRESA_MARCA`, `_UNIDADE`, `_RAZAO_SOCIAL`, `_CNPJ`, `_NOME_WHATSAPP` (e os mesmos com `MG_`) — empresa responsável pela praça (veja "Empresa responsável por praça"). Só por praça, sem valor geral.
 
 Por distribuidora (`CELESC`, `CEMIG` ou `DMED` no lugar de `<D>`):
 
@@ -262,4 +285,4 @@ A publicação e a contratação de serviços externos não foram realizadas.
 node --test tests/*.test.js
 ```
 
-Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP.
+Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp, empresa responsável por praça e CNPJ) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP, a empresa responsável no lead e o controlador dos dados em `/privacidade`.

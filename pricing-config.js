@@ -141,6 +141,17 @@ const SIMULATOR_REGIONS = Object.freeze({
     defaultDistributor: 'CELESC',
     // Florianópolis (27,601° S; 48,549° O), inclinação 22° N: média 4,47 kWh/m²·dia.
     hspSource: 'CRESESB SunData, Florianópolis/SC, plano inclinado 22° N',
+    // Empresa que atende e assina os contratos na praça. Código de Defesa do
+    // Consumidor: o cliente sabe quem é o fornecedor desde o primeiro contato.
+    // Em SC a marca anunciada é a Pórtico, mas o fornecedor é a GoTex IT Ltda (mesmo dono).
+    // Configurável por SIMULADOR_SC_EMPRESA_* (veja o README).
+    company: Object.freeze({
+      brand: 'Pórtico Solar Energy',
+      unit: 'unidade SC',
+      legalName: 'GoTex IT Ltda',
+      cnpj: '60.553.533/0001-22',
+      whatsappName: 'Pórtico Solar, unidade SC (GoTex IT)'
+    }),
     monthlyHspProfile: Object.freeze([5.44, 5.32, 4.95, 4.34, 3.84, 3.37, 3.45, 4.06, 3.82, 4.34, 5.20, 5.49]),
     cities: Object.freeze([
       Object.freeze({name: 'Florianópolis', distributor: 'CELESC'}),
@@ -155,6 +166,14 @@ const SIMULATOR_REGIONS = Object.freeze({
     defaultDistributor: 'CEMIG',
     // Alfenas (21,401° S; 45,949° O), inclinação 21° N: média 5,17 kWh/m²·dia.
     hspSource: 'CRESESB SunData, Alfenas/MG, plano inclinado 21° N',
+    // CNPJ ainda não definido: vazio, configurável por SIMULADOR_MG_EMPRESA_CNPJ.
+    company: Object.freeze({
+      brand: 'Pórtico Solar Energy',
+      unit: '',
+      legalName: 'Pórtico Solar Energy',
+      cnpj: '',
+      whatsappName: 'Pórtico Solar'
+    }),
     monthlyHspProfile: Object.freeze([5.18, 5.61, 5.09, 5.19, 4.82, 4.67, 4.98, 5.70, 5.38, 5.33, 4.94, 5.13]),
     cities: Object.freeze(['Alfenas', 'Alterosa', 'Areado', 'Campo do Meio', 'Campos Gerais', 'Carmo do Rio Claro', 'Divisa Nova', 'Fama', 'Machado', 'Paraguaçu', 'Poço Fundo', 'Serrania', 'Três Pontas', 'Varginha'].map(name => Object.freeze({name, distributor: 'CEMIG'})))
   })

@@ -50,6 +50,9 @@
 .sim-protocol{font-size:12px;color:var(--muted);text-align:center;margin:12px 0 0}
 .sim-again{display:block;margin:14px auto 0;background:none;border:0;color:var(--green);font:700 13px 'DM Sans',sans-serif;text-decoration:underline;cursor:pointer}
 .sim-footer{flex-direction:column;text-align:center}
+.sim-footer-company{font-size:12.5px;line-height:1.5;max-width:720px}
+.sim-company{font-size:13px;line-height:1.5;color:#33463d;background:#eef5f1;border-radius:10px;padding:10px 12px;margin:0 0 12px}
+.sim-company:empty{display:none}
 @media(min-width:720px){
   .sim-header{padding:40px clamp(22px,8vw,110px) 90px}
   .sim-card{padding:34px}

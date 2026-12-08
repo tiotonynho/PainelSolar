@@ -147,6 +147,54 @@ function parseCityList(raw,defaultDistributor,distributors,name){
   return cities;
 }
 
+// CNPJ: 14 dígitos com os dois dígitos verificadores (módulo 11, pesos 5..2,9..2 e 6..2,9..2).
+function isValidCnpj(value){
+  const digits=String(value||'').replace(/\D/g,'');
+  if(!/^\d{14}$/.test(digits)||/^(\d)\1{13}$/.test(digits))return false;
+  const check=length=>{
+    let sum=0,weight=length-7;
+    for(let index=0;index<length;index++){sum+=Number(digits[index])*weight;weight=weight===2?9:weight-1;}
+    const rest=sum%11;
+    return rest<2?0:11-rest;
+  };
+  return check(12)===Number(digits[12])&&check(13)===Number(digits[13]);
+}
+
+function formatCnpj(value){
+  const d=String(value||'').replace(/\D/g,'');
+  return `${d.slice(0,2)}.${d.slice(2,5)}.${d.slice(5,8)}/${d.slice(8,12)}-${d.slice(12)}`;
+}
+
+// Empresa responsável pela praça: marca anunciada, unidade, razão social e CNPJ de
+// quem atende e assina o contrato. SIMULADOR_<PRAÇA>_EMPRESA_* substitui o padrão
+// (vazia mantém o padrão, como nas demais variáveis). O CNPJ é conferido pelos dígitos verificadores.
+function loadCompany(env,regionId,defaults){
+  const prefix=`SIMULADOR_${regionId}_EMPRESA_`;
+  const pick=(suffix,fallback)=>{const raw=String(env[prefix+suffix]??'').trim();return raw||fallback;};
+  const company={
+    brand:pick('MARCA',defaults.brand),
+    unit:pick('UNIDADE',defaults.unit),
+    legalName:pick('RAZAO_SOCIAL',defaults.legalName),
+    cnpj:pick('CNPJ',defaults.cnpj),
+    whatsappName:pick('NOME_WHATSAPP',defaults.whatsappName)
+  };
+  if(!company.brand)throw new Error(`Configure ${prefix}MARCA.`);
+  if(!company.legalName)company.legalName=company.brand;
+  if(!company.whatsappName)company.whatsappName=company.brand;
+  if(company.cnpj){
+    if(!isValidCnpj(company.cnpj))throw new Error(`${prefix}CNPJ inválido: ${company.cnpj} (dígitos verificadores não conferem).`);
+    company.cnpj=formatCnpj(company.cnpj);
+  }else if(company.legalName!==company.brand)throw new Error(`Configure ${prefix}CNPJ: a marca ${company.brand} é operada por ${company.legalName}.`);
+  company.identification=companyIdentification(company);
+  return company;
+}
+
+// "Pórtico Solar Energy, unidade SC, operada por GoTex IT Ltda, CNPJ 60.553.533/0001-22"
+function companyIdentification({brand,unit,legalName,cnpj}){
+  const operated=legalName&&legalName!==brand?`, operada por ${legalName}`:'';
+  return `${brand}${unit?', '+unit:''}${operated}${cnpj?', CNPJ '+cnpj:''}`;
+}
+
 // Lê a configuração do simulador: padrões de pricing-config sobrescritos pelo
 // ambiente (SIMULADOR_*) e, por último, por overrides explícitos (testes).
 // Kit, imposto e WhatsApp gerais (SIMULADOR_KIT_CUSTO_WP_MIN...) valem para todas
@@ -185,6 +233,7 @@ function loadSimulatorConfig(env=process.env,overrides={}){
       // Iluminação pública (COSIP/CIP) como % da conta, descontada antes de converter em kWh.
       publicLightingRate:envPercent(env,prefix+'ILUMINACAO_PUBLICA_PCT',envPercent(env,'SIMULADOR_ILUMINACAO_PUBLICA_PCT',SIMULATOR_DEFAULTS.publicLightingRate)),
       whatsappNumber:normalizeWhatsappNumber(has('WHATSAPP')?env[prefix+'WHATSAPP']:globalWhatsapp),
+      company:loadCompany(env,id,defaults.company),
       ...(regionOverrides?.[id]||{})
     };
     if(!(region.publicLightingRate<1))throw new Error(`${prefix}ILUMINACAO_PUBLICA_PCT deve ser menor que 100.`);
@@ -219,7 +268,7 @@ function resolveSimulationConfig(config,regionId,distributorId){
     tariffWithoutTaxesPerKwh:distributor.tariffWithoutTaxesPerKwh,fioBPerKwh:distributor.fioBPerKwh,fioBSource:distributor.fioBSource,
     hsp:region.hsp,monthlyHspProfile:region.monthlyHspProfile,hspSource:region.hspSource,
     kitCostPerWpMin:region.kitCostPerWpMin,kitCostPerWpMax:region.kitCostPerWpMax,taxOnPriceRate:region.taxOnPriceRate,whatsappNumber:region.whatsappNumber,
-    publicLightingRate:region.publicLightingRate
+    publicLightingRate:region.publicLightingRate,company:region.company
   };
 }
 
@@ -348,6 +397,7 @@ function simulate(input,fullConfig){
     regionLabel:config.regionLabel||null,
     distributor:config.distributorId||null,
     distributorName:config.distributorName||null,
+    company:config.company?publicCompany(config.company):null,
     installedKwp:sizing.installedDcPowerWp/1000,
     moduleCount:sizing.moduleCount,
     modulePowerWp:sizing.modulePowerWp,
@@ -393,8 +443,29 @@ function buildLeadNotes(input,result){
   return ['Simulação pública (estimativa, sujeita a visita técnica).',`Tarifa usada: R$ ${num(result.tariffPerKwh,2)}/kWh${result.distributorName?` (${result.distributorName})`:''}`,...summaryLines(input,result),result.priceRange?null:'Faixa de preço não exibida: custo do kit por Wp não configurado.'].filter(Boolean).join('\n');
 }
 
+function publicCompany({brand,unit,legalName,cnpj,whatsappName,identification}){
+  return {brand,unit,legalName,cnpj,whatsappName,identification};
+}
+
+// Política de privacidade: quem é o controlador dos dados em cada praça.
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+function privacyControllersHtml(config){
+  const items=config.regionOrder.map(id=>config.regions[id]).map(region=>{
+    const c=region.company;
+    const who=`<strong>${escapeHtml(c.legalName)}</strong>${c.cnpj?`, CNPJ ${escapeHtml(c.cnpj)}`:''}`;
+    const brand=c.legalName!==c.brand?`, que atende com a marca ${escapeHtml(c.brand)}${c.unit?` (${escapeHtml(c.unit)})`:''}`:'';
+    return `<li>${escapeHtml(region.label)} (${escapeHtml(region.state)}): ${who}${brand}.</li>`;
+  });
+  return `<section><h2>Quem é o controlador dos dados</h2><p>No simulador solar (/simular), o controlador dos dados é a empresa que atende a região da instalação escolhida:</p><ul>${items.join('')}</ul></section>`;
+}
+
+// Rodapé geral do simulador: cita as unidades das duas praças.
+function footerIdentificationText(config){
+  return config.regionOrder.map(id=>config.regions[id]).map(region=>`${region.label} (${region.state}): ${region.company.identification}`).join(' · ');
+}
+
 function buildWhatsappMessage(input,result,protocol){
-  return [`Olá, Pórtico Solar! Fiz a simulação no site${protocol?` (protocolo ${protocol})`:''} e quero meu orçamento exato.`,`Nome: ${input.name}`,...summaryLines(input,result)].join('\n');
+  return [`Olá, ${result.company?.whatsappName||'Pórtico Solar'}! Fiz a simulação no site${protocol?` (protocolo ${protocol})`:''} e quero meu orçamento exato.`,`Nome: ${input.name}`,...summaryLines(input,result)].join('\n');
 }
 
 function buildWhatsappUrl(number,message){
@@ -420,9 +491,10 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
     const regions=config.regionOrder.map(id=>config.regions[id]).map(region=>({
       id:region.id,label:region.label,state:region.state,cities:region.cities.map(city=>city.name),
       distributor:config.distributors[region.defaultDistributor].name,tariffPerKwh:config.distributors[region.defaultDistributor].tariffPerKwh,
-      priceRangeAvailable:region.kitCostPerWpMin!==null,whatsappAvailable:!!region.whatsappNumber
+      priceRangeAvailable:region.kitCostPerWpMin!==null,whatsappAvailable:!!region.whatsappNumber,
+      company:publicCompany(region.company)
     }));
-    return {regions,cities:regions.flatMap(region=>region.cities),otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,
+    return {regions,footer:footerIdentificationText(config),cities:regions.flatMap(region=>region.cities),otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,
       fioBApplied:Object.values(config.distributors).some(item=>item.fioBPerKwh>0),
       priceRangeAvailable:regions.some(region=>region.priceRangeAvailable),whatsappAvailable:regions.some(region=>region.whatsappAvailable)};
   }
@@ -430,15 +502,16 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
     throttle(ip||'unknown');
     const input=validateSimulatorInput(data,config);
     const result=simulate(input,config);
+    const responsible=config.regions[input.region].company;
     const {protocol}=leadService.create({
       name:input.name,email:'',phone:input.phone,city:input.city,state:input.state,region:input.regionLabel,company:'portico',
       service:'Simulador solar'+(input.wantsBattery?' + bateria':''),
       notes:buildLeadNotes(input,result),source:'simulador',privacyAccepted:true
-    },{ip});
+    },{ip,responsibleCompany:responsible.legalName,responsibleCnpj:responsible.cnpj});
     const message=buildWhatsappMessage(input,result,protocol);
     return {protocol,simulation:result,whatsappUrl:buildWhatsappUrl(config.regions[input.region].whatsappNumber,message),whatsappMessage:message};
   }
-  return {submit,publicConfig,config};
+  return {submit,publicConfig,config,privacyControllersHtml:()=>privacyControllersHtml(config),footerHtml:()=>escapeHtml(footerIdentificationText(config))};
 }
 
-module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,calculateTariffWithTaxes,energyCostForKwh,kwhForEnergyCost,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
+module.exports={isValidCnpj,formatCnpj,companyIdentification,privacyControllersHtml,ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,calculateTariffWithTaxes,energyCostForKwh,kwhForEnergyCost,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};

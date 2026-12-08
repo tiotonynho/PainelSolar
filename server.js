@@ -485,6 +485,13 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
       if(route==='/'&&!features.has('portal')&&readMethod){res.writeHead(302,{Location:'/simular'});return res.end();}
       if(!readMethod||(!files.includes(file)&&!assets.includes(file))||!fileAllowed(file,features))throw fail('Não encontrado.',404);
       res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':file.endsWith('.png')?'image/png':'text/html; charset=utf-8');
+      // Identificação das empresas por praça (configurável), inserida no HTML pelo servidor.
+      if(file==='privacidade.html'||file==='simular.html'){
+        const html=fs.readFileSync(path.join(__dirname,file),'utf8')
+          .replace('<!--SIMULADOR_CONTROLADORES-->',()=>simulatorService.privacyControllersHtml())
+          .replace('<!--SIMULADOR_EMPRESAS-->',()=>simulatorService.footerHtml());
+        return res.end(html);
+      }
       res.end(fs.readFileSync(path.join(__dirname,file)));
     }catch(error){reply(error.status||400,{error:error.status||error.message?.startsWith('Preencha')?error.message:'Não foi possível concluir a operação. Confira os dados e tente novamente.'});}
   });
