@@ -8,7 +8,7 @@
 
 const SolarSizingEngine=require('./solar-sizing-engine');
 const PricingEngine=require('./pricing-engine');
-const {SIMULATOR_DEFAULTS,TAX_BASES}=require('./pricing-config');
+const {SIMULATOR_DEFAULTS,SIMULATOR_DISTRIBUTORS,SIMULATOR_REGIONS,TAX_BASES}=require('./pricing-config');
 
 const ROOF_TYPES=Object.freeze({
   TILE:'Telha cerâmica ou de concreto',
@@ -50,45 +50,125 @@ function envPercent(env,name,fallbackRate){
 }
 
 // Fio B por kWh injetado e compensado, com tributos: a parte da TUSD B1 que a
-// Tabela 4 da REH ANEEL não compensa (já com a transição da Lei 14.300), corrigida
+// REH ANEEL não compensa no SCEE (já com a transição da Lei 14.300), corrigida
 // pelo mesmo fator de tributos implícito na tarifa do simulador.
 function calculateFioBPerKwh({tusdB1PerMwh,tusdCompensatedRate,tariffPerKwh,tariffWithoutTaxesPerKwh}){
   const withoutTaxes=tusdB1PerMwh/1000*(1-tusdCompensatedRate);
   return withoutTaxes*(tariffPerKwh/tariffWithoutTaxesPerKwh);
 }
 
+function averageOf(values){return values.reduce((sum,value)=>sum+value,0)/values.length;}
+
+// Distribuidora: padrões de SIMULATOR_DISTRIBUTORS sobrescritos por
+// SIMULADOR_<ID>_*. Para a Celesc valem também os nomes antigos, sem o ID
+// (SIMULADOR_TARIFA_KWH, SIMULADOR_TUSD_B1_MWH...), que eram só da Celesc.
+function loadDistributor(env,id,defaults){
+  const prefix=`SIMULADOR_${id}_`;
+  const legacy=id==='CELESC';
+  const pick=suffix=>{
+    const name=prefix+suffix;
+    if(env[name]!==undefined&&String(env[name]).trim()!=='')return name;
+    return legacy?'SIMULADOR_'+suffix:name;
+  };
+  const distributor={
+    id,...defaults,
+    tariffPerKwh:envNumber(env,pick('TARIFA_KWH'),defaults.tariffPerKwh),
+    tusdB1PerMwh:envNumber(env,pick('TUSD_B1_MWH'),defaults.tusdB1PerMwh),
+    tusdCompensatedRate:envPercent(env,pick('TUSD_COMPENSADA_PCT'),defaults.tusdCompensatedRate),
+    tariffWithoutTaxesPerKwh:envNumber(env,pick('TARIFA_SEM_TRIBUTOS_KWH'),defaults.tariffWithoutTaxesPerKwh),
+    fioBPerKwh:envNumber(env,pick('FIO_B_KWH'),defaults.fioBPerKwh)
+  };
+  if(!(distributor.tariffPerKwh>0))throw new Error(`${pick('TARIFA_KWH')} deve ser maior que zero.`);
+  if(distributor.fioBPerKwh===null||distributor.fioBPerKwh===undefined){
+    if(!(distributor.tariffWithoutTaxesPerKwh>0))throw new Error(`${pick('TARIFA_SEM_TRIBUTOS_KWH')} deve ser maior que zero.`);
+    distributor.fioBPerKwh=calculateFioBPerKwh(distributor);
+    distributor.fioBSource='calculated';
+  }else distributor.fioBSource='configured';
+  return distributor;
+}
+
+// Lista de cidades por variável de ambiente: "Alfenas, Machado, Poços de Caldas=DMED".
+// Sem "=", a cidade usa a distribuidora padrão da praça.
+function parseCityList(raw,defaultDistributor,distributors,name){
+  const cities=String(raw).split(/[,;\n]/).map(item=>item.trim()).filter(Boolean).map(item=>{
+    const [city,distributor]=item.split('=').map(part=>part.trim());
+    const id=(distributor||defaultDistributor).toUpperCase();
+    if(!distributors[id])throw new Error(`Variável ${name}: distribuidora ${id} não cadastrada.`);
+    return {name:city.normalize('NFC'),distributor:id};
+  });
+  if(!cities.length)throw new Error(`Variável ${name} sem cidades.`);
+  return cities;
+}
+
 // Lê a configuração do simulador: padrões de pricing-config sobrescritos pelo
 // ambiente (SIMULADOR_*) e, por último, por overrides explícitos (testes).
+// Kit, imposto e WhatsApp gerais (SIMULADOR_KIT_CUSTO_WP_MIN...) valem para todas
+// as praças; SIMULADOR_<PRAÇA>_* substitui só naquela praça.
 function loadSimulatorConfig(env=process.env,overrides={}){
-  const config={
+  const {regions:regionOverrides,...rest}=overrides;
+  const shared={
     ...SIMULATOR_DEFAULTS,
     legacyRates:{...SIMULATOR_DEFAULTS.legacyRates},
-    // SIMULADOR_IMPOSTO_PCT vale só para o simulador e incide por dentro do preço final.
-    taxOnPriceRate:envPercent(env,'SIMULADOR_IMPOSTO_PCT',SIMULATOR_DEFAULTS.taxOnPriceRate),
-    tusdB1PerMwh:envNumber(env,'SIMULADOR_TUSD_B1_MWH',SIMULATOR_DEFAULTS.tusdB1PerMwh),
-    tusdCompensatedRate:envPercent(env,'SIMULADOR_TUSD_COMPENSADA_PCT',SIMULATOR_DEFAULTS.tusdCompensatedRate),
-    tariffWithoutTaxesPerKwh:envNumber(env,'SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH',SIMULATOR_DEFAULTS.tariffWithoutTaxesPerKwh),
-    fioBPerKwh:envNumber(env,'SIMULADOR_FIO_B_KWH',SIMULATOR_DEFAULTS.fioBPerKwh),
     simultaneityRate:envPercent(env,'SIMULADOR_SIMULTANEIDADE_PCT',SIMULATOR_DEFAULTS.simultaneityRate),
-    tariffPerKwh:envNumber(env,'SIMULADOR_TARIFA_KWH',SIMULATOR_DEFAULTS.tariffPerKwh),
-    kitCostPerWpMin:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MIN',SIMULATOR_DEFAULTS.kitCostPerWpMin),
-    kitCostPerWpMax:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MAX',SIMULATOR_DEFAULTS.kitCostPerWpMax),
     rateLimitPerIp:envNumber(env,'SIMULADOR_LIMITE_POR_IP',SIMULATOR_DEFAULTS.rateLimitPerIp),
-    whatsappNumber:normalizeWhatsappNumber(env.SIMULADOR_WHATSAPP??SIMULATOR_DEFAULTS.whatsappNumber),
-    ...overrides
+    ...rest
   };
-  if(!(config.tariffPerKwh>0))throw new Error('SIMULADOR_TARIFA_KWH deve ser maior que zero.');
-  if(!(config.taxOnPriceRate>=0&&config.taxOnPriceRate<1))throw new Error('SIMULADOR_IMPOSTO_PCT deve ser menor que 100.');
-  if(!(config.rateLimitPerIp>=1))throw new Error('SIMULADOR_LIMITE_POR_IP deve ser pelo menos 1.');
-  if(config.fioBPerKwh===null||config.fioBPerKwh===undefined){
-    if(!(config.tariffWithoutTaxesPerKwh>0))throw new Error('SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH deve ser maior que zero.');
-    config.fioBPerKwh=calculateFioBPerKwh(config);
-    config.fioBSource='calculated';
-  }else config.fioBSource='configured';
-  const min=config.kitCostPerWpMin,max=config.kitCostPerWpMax;
-  if((min===null)!==(max===null))throw new Error('Configure SIMULADOR_KIT_CUSTO_WP_MIN e SIMULADOR_KIT_CUSTO_WP_MAX juntos.');
-  if(min!==null&&(!(min>0)||!(max>=min)))throw new Error('O custo do kit por Wp deve ser positivo e o máximo maior ou igual ao mínimo.');
-  return config;
+  if(!(shared.rateLimitPerIp>=1))throw new Error('SIMULADOR_LIMITE_POR_IP deve ser pelo menos 1.');
+  const distributors={};
+  for(const [id,defaults] of Object.entries(SIMULATOR_DISTRIBUTORS))distributors[id]=loadDistributor(env,id,defaults);
+  const globalKit={
+    min:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MIN',SIMULATOR_DEFAULTS.kitCostPerWpMin),
+    max:envNumber(env,'SIMULADOR_KIT_CUSTO_WP_MAX',SIMULATOR_DEFAULTS.kitCostPerWpMax)
+  };
+  const globalTax=envPercent(env,'SIMULADOR_IMPOSTO_PCT',SIMULATOR_DEFAULTS.taxOnPriceRate);
+  const globalWhatsapp=env.SIMULADOR_WHATSAPP??SIMULATOR_DEFAULTS.whatsappNumber;
+  const regions={};
+  for(const [id,defaults] of Object.entries(SIMULATOR_REGIONS)){
+    const prefix=`SIMULADOR_${id}_`,has=name=>env[prefix+name]!==undefined&&String(env[prefix+name]).trim()!=='';
+    const monthlyHspProfile=defaults.monthlyHspProfile.slice();
+    const region={
+      id,label:defaults.label,state:defaults.state,defaultDistributor:defaults.defaultDistributor,
+      hspSource:defaults.hspSource,monthlyHspProfile,
+      hsp:envNumber(env,prefix+'HSP',averageOf(monthlyHspProfile)),
+      cities:has('CIDADES')?parseCityList(env[prefix+'CIDADES'],defaults.defaultDistributor,distributors,prefix+'CIDADES'):defaults.cities.map(city=>({...city})),
+      kitCostPerWpMin:has('KIT_CUSTO_WP_MIN')||has('KIT_CUSTO_WP_MAX')?envNumber(env,prefix+'KIT_CUSTO_WP_MIN',null):globalKit.min,
+      kitCostPerWpMax:has('KIT_CUSTO_WP_MIN')||has('KIT_CUSTO_WP_MAX')?envNumber(env,prefix+'KIT_CUSTO_WP_MAX',null):globalKit.max,
+      taxOnPriceRate:envPercent(env,prefix+'IMPOSTO_PCT',globalTax),
+      whatsappNumber:normalizeWhatsappNumber(has('WHATSAPP')?env[prefix+'WHATSAPP']:globalWhatsapp),
+      ...(regionOverrides?.[id]||{})
+    };
+    if(!(region.hsp>0))throw new Error(`${prefix}HSP deve ser maior que zero.`);
+    if(!(region.taxOnPriceRate>=0&&region.taxOnPriceRate<1))throw new Error(`${has('IMPOSTO_PCT')?prefix+'IMPOSTO_PCT':'SIMULADOR_IMPOSTO_PCT'} deve ser menor que 100.`);
+    const min=region.kitCostPerWpMin,max=region.kitCostPerWpMax,kitName=has('KIT_CUSTO_WP_MIN')||has('KIT_CUSTO_WP_MAX')?prefix+'KIT_CUSTO_WP':'SIMULADOR_KIT_CUSTO_WP';
+    if((min===null)!==(max===null))throw new Error(`Configure ${kitName}_MIN e ${kitName}_MAX juntos.`);
+    if(min!==null&&(!(min>0)||!(max>=min)))throw new Error('O custo do kit por Wp deve ser positivo e o máximo maior ou igual ao mínimo.');
+    for(const city of region.cities)if(!distributors[city.distributor])throw new Error(`Cidade ${city.name}: distribuidora ${city.distributor} não cadastrada.`);
+    regions[id]=region;
+  }
+  const seen=new Set();
+  for(const region of Object.values(regions))for(const city of region.cities){
+    if(seen.has(city.name))throw new Error(`Cidade repetida em mais de uma praça: ${city.name}.`);
+    seen.add(city.name);
+  }
+  return {...shared,distributors,regions,regionOrder:Object.keys(regions)};
+}
+
+// Parâmetros efetivos de uma praça e distribuidora, no formato plano usado pelo
+// cálculo (tarifa, Fio B, HSP, kit, imposto e WhatsApp).
+function resolveSimulationConfig(config,regionId,distributorId){
+  if(!config.regions)return config;
+  const region=config.regions[regionId];
+  if(!region)throw fail('Selecione a região de atendimento.');
+  const distributor=config.distributors[distributorId||region.defaultDistributor];
+  return {
+    ...config,regions:undefined,distributors:undefined,regionOrder:undefined,
+    regionId:region.id,regionLabel:region.label,state:region.state,
+    distributorId:distributor.id,distributorName:distributor.name,tariffSource:distributor.source,
+    tariffPerKwh:distributor.tariffPerKwh,tusdB1PerMwh:distributor.tusdB1PerMwh,tusdCompensatedRate:distributor.tusdCompensatedRate,
+    tariffWithoutTaxesPerKwh:distributor.tariffWithoutTaxesPerKwh,fioBPerKwh:distributor.fioBPerKwh,fioBSource:distributor.fioBSource,
+    hsp:region.hsp,monthlyHspProfile:region.monthlyHspProfile,hspSource:region.hspSource,
+    kitCostPerWpMin:region.kitCostPerWpMin,kitCostPerWpMax:region.kitCostPerWpMax,taxOnPriceRate:region.taxOnPriceRate,whatsappNumber:region.whatsappNumber
+  };
 }
 
 // wa.me exige o código do país: números só com DDD (10 ou 11 dígitos) recebem 55.
@@ -111,13 +191,23 @@ function validateSimulatorInput(data,config){
   const name=String(data.name||'').trim().replace(/\s+/g,' ');
   if(name.length<2||name.length>120||/[<>]/.test(name))throw fail('Informe seu nome.');
   const phone=normalizePhone(data.phone);
+  // Praça e cidade: uma cidade da lista define a praça e a distribuidora; "Outra
+  // cidade" exige a praça e usa a distribuidora padrão dela.
   const citySelected=String(data.city||'').trim().normalize('NFC');
-  let city;
-  if(config.cities.includes(citySelected))city=citySelected;
-  else if(citySelected===OTHER_CITY){
+  const rawRegion=String(data.region||'').trim().toUpperCase();
+  if(rawRegion&&!config.regions[rawRegion])throw fail('Selecione a região de atendimento.');
+  let city,region,distributorId;
+  const listed=Object.values(config.regions).flatMap(item=>item.cities.map(entry=>({region:item,entry}))).find(({entry})=>entry.name===citySelected);
+  if(listed){
+    if(rawRegion&&rawRegion!==listed.region.id)throw fail('A cidade escolhida não pertence a essa região.');
+    city=listed.entry.name;region=listed.region;distributorId=listed.entry.distributor;
+  }else if(citySelected===OTHER_CITY){
+    if(!rawRegion)throw fail('Selecione a região de atendimento.');
     city=String(data.otherCity||'').trim();
     if(city.length<2||city.length>120||/[<>]/.test(city))throw fail('Informe o nome da sua cidade.');
+    region=config.regions[rawRegion];distributorId=region.defaultDistributor;
   }else throw fail('Selecione a cidade da instalação.');
+  const effective=resolveSimulationConfig(config,region.id,distributorId);
   const roofType=String(data.roofType||'').trim().toUpperCase();
   if(!ROOF_TYPES[roofType])throw fail('Selecione o tipo de telhado.');
   // Tipo de ligação: vazio ou "Não sei" usa o padrão configurado (bifásica).
@@ -134,11 +224,11 @@ function validateSimulatorInput(data,config){
     consumptionKwh=kwh;inputMode='kwh';
   }else if(bill!==null){
     if(!finite(bill)||bill<=0)throw fail('Informe o valor da conta apenas com números.');
-    billAmount=bill;consumptionKwh=bill/config.tariffPerKwh;inputMode='bill';
+    billAmount=bill;consumptionKwh=bill/effective.tariffPerKwh;inputMode='bill';
   }else throw fail('Informe o valor médio da conta de luz ou o consumo médio em kWh.');
   if(consumptionKwh<config.minConsumptionKwh)throw fail(`Para simular, o consumo precisa ser de pelo menos ${config.minConsumptionKwh} kWh por mês. Fale com a equipe para casos menores.`);
   if(consumptionKwh>config.maxConsumptionKwh)throw fail('Consumo acima do limite do simulador. Fale com a equipe para um estudo personalizado.');
-  return {name,phone,city,outsideServiceArea:citySelected===OTHER_CITY,roofType,connectionType,connectionInformed,wantsBattery:data.wantsBattery===true,inputMode,billAmount,consumptionKwh};
+  return {name,phone,city,region:region.id,regionLabel:region.label,state:region.state,distributor:distributorId,outsideServiceArea:citySelected===OTHER_CITY,roofType,connectionType,connectionInformed,wantsBattery:data.wantsBattery===true,inputMode,billAmount,consumptionKwh};
 }
 
 function roundDown(value,step){return Math.floor(value/step)*step;}
@@ -167,12 +257,15 @@ function calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh},confi
   return {compensatedKwh,selfConsumedKwh,injectedCompensatedKwh,fioBApplied,fioBMonthlyCost,grossMonthlySavings,monthlySavings:grossMonthlySavings-fioBMonthlyCost};
 }
 
-// Cálculo puro da simulação a partir de dados já validados.
-function simulate(input,config){
+// Cálculo puro da simulação a partir de dados já validados. Aceita a
+// configuração completa (com praças) ou a já resolvida de uma praça.
+function simulate(input,fullConfig){
+  const config=resolveSimulationConfig(fullConfig,input.region,input.distributor);
   const sizing=SolarSizingEngine.calculateSizing({
     monthlyConsumptionKwh:input.consumptionKwh,
     connectionType:input.connectionType||config.connectionType,
     hsp:config.hsp,
+    monthlyHspProfile:config.monthlyHspProfile,
     performanceRatio:config.performanceRatio,
     modulePowerWp:config.modulePowerWp
   });
@@ -192,6 +285,10 @@ function simulate(input,config){
     billAmount:input.billAmount,
     consumptionKwh:input.consumptionKwh,
     tariffPerKwh:config.tariffPerKwh,
+    region:config.regionId||null,
+    regionLabel:config.regionLabel||null,
+    distributor:config.distributorId||null,
+    distributorName:config.distributorName||null,
     installedKwp:sizing.installedDcPowerWp/1000,
     moduleCount:sizing.moduleCount,
     modulePowerWp:sizing.modulePowerWp,
@@ -207,7 +304,7 @@ function simulate(input,config){
     connectionInformed:!!input.connectionInformed,
     fioB:{applied:savings.fioBApplied,monthlyCost:savings.fioBMonthlyCost,grossMonthlySavings:savings.grossMonthlySavings,injectedCompensatedKwh:savings.injectedCompensatedKwh,perKwh:config.fioBPerKwh,source:config.fioBSource,simultaneityRate:config.simultaneityRate},
     assumptions:{
-      hsp:config.hsp,performanceRatio:config.performanceRatio,connectionType:sizing.connectionType,
+      hsp:config.hsp,hspSource:config.hspSource||null,tariffSource:config.tariffSource||null,performanceRatio:config.performanceRatio,connectionType:sizing.connectionType,
       availabilityConsumptionKwh:sizing.availabilityConsumptionKwh,taxOnPriceRate:config.taxOnPriceRate
     }
   };
@@ -218,7 +315,8 @@ const num=(value,digits=0)=>value.toLocaleString('pt-BR',{minimumFractionDigits:
 
 function summaryLines(input,result){
   const lines=[
-    `Cidade: ${input.city}${input.outsideServiceArea?' (fora da área principal)':''}`,
+    `Cidade: ${input.city}${input.state?'/'+input.state:''}${input.outsideServiceArea?' (fora da lista de cidades)':''}`,
+    ...(result.regionLabel?[`Região: ${result.regionLabel}`]:[]),
     result.inputMode==='bill'?`Conta média: ${brl(result.billAmount)} (~${num(result.consumptionKwh)} kWh/mês)`:`Consumo médio: ${num(result.consumptionKwh)} kWh/mês`,
     `Telhado: ${ROOF_TYPES[result.roofType]}`,
     `Ligação: ${CONNECTION_TYPES[result.connectionType]}${result.connectionInformed?'':' (não informada; considerada bifásica)'}`,
@@ -233,7 +331,7 @@ function summaryLines(input,result){
 }
 
 function buildLeadNotes(input,result){
-  return ['Simulação pública (estimativa, sujeita a visita técnica).',`Tarifa usada: R$ ${num(result.tariffPerKwh,2)}/kWh`,...summaryLines(input,result),result.priceRange?null:'Faixa de preço não exibida: custo do kit por Wp não configurado.'].filter(Boolean).join('\n');
+  return ['Simulação pública (estimativa, sujeita a visita técnica).',`Tarifa usada: R$ ${num(result.tariffPerKwh,2)}/kWh${result.distributorName?` (${result.distributorName})`:''}`,...summaryLines(input,result),result.priceRange?null:'Faixa de preço não exibida: custo do kit por Wp não configurado.'].filter(Boolean).join('\n');
 }
 
 function buildWhatsappMessage(input,result,protocol){
@@ -260,21 +358,28 @@ function createRateLimiter({limit,windowMs,now=()=>Date.now()}){
 function createSimulatorService({leadService,config=loadSimulatorConfig()}){
   const throttle=createRateLimiter({limit:config.rateLimitPerIp,windowMs:config.rateLimitWindowMs});
   function publicConfig(){
-    return {cities:config.cities,otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,tariffPerKwh:config.tariffPerKwh,fioBApplied:config.fioBPerKwh>0,priceRangeAvailable:config.kitCostPerWpMin!==null,whatsappAvailable:!!config.whatsappNumber};
+    const regions=config.regionOrder.map(id=>config.regions[id]).map(region=>({
+      id:region.id,label:region.label,state:region.state,cities:region.cities.map(city=>city.name),
+      distributor:config.distributors[region.defaultDistributor].name,tariffPerKwh:config.distributors[region.defaultDistributor].tariffPerKwh,
+      priceRangeAvailable:region.kitCostPerWpMin!==null,whatsappAvailable:!!region.whatsappNumber
+    }));
+    return {regions,cities:regions.flatMap(region=>region.cities),otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,
+      fioBApplied:Object.values(config.distributors).some(item=>item.fioBPerKwh>0),
+      priceRangeAvailable:regions.some(region=>region.priceRangeAvailable),whatsappAvailable:regions.some(region=>region.whatsappAvailable)};
   }
   function submit(data,{ip='unknown'}={}){
     throttle(ip||'unknown');
     const input=validateSimulatorInput(data,config);
     const result=simulate(input,config);
     const {protocol}=leadService.create({
-      name:input.name,email:'',phone:input.phone,city:input.city,state:'SC',company:'portico',
+      name:input.name,email:'',phone:input.phone,city:input.city,state:input.state,region:input.regionLabel,company:'portico',
       service:'Simulador solar'+(input.wantsBattery?' + bateria':''),
       notes:buildLeadNotes(input,result),source:'simulador',privacyAccepted:true
     },{ip});
     const message=buildWhatsappMessage(input,result,protocol);
-    return {protocol,simulation:result,whatsappUrl:buildWhatsappUrl(config.whatsappNumber,message),whatsappMessage:message};
+    return {protocol,simulation:result,whatsappUrl:buildWhatsappUrl(config.regions[input.region].whatsappNumber,message),whatsappMessage:message};
   }
   return {submit,publicConfig,config};
 }
 
-module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,loadSimulatorConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
+module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};

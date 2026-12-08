@@ -32,69 +32,121 @@ O schema inicial do Supplier Hub é aplicado automaticamente pelo servidor por m
 
 ## Simulador público (`/simular`)
 
-Página mobile-first, sem login, pensada para o link da bio do Instagram da Pórtico Solar Energy (Florianópolis, Biguaçu e Palhoça/SC). O visitante informa nome, WhatsApp, cidade, valor médio da conta **ou** consumo médio em kWh, tipo de telhado e, opcionalmente, interesse em bateria/antiapagão. Antes de enviar, precisa aceitar o aviso de privacidade (LGPD).
+Página mobile-first, sem login, pensada para o link da bio do Instagram da Pórtico Solar Energy. Atende duas praças: **Grande Florianópolis (SC)** e **Sul de Minas (MG)**, Alfenas e região. O visitante escolhe a região e a cidade, informa nome, WhatsApp, valor médio da conta **ou** consumo médio em kWh, tipo de telhado e, opcionalmente, interesse em bateria/antiapagão. Antes de enviar, precisa aceitar o aviso de privacidade (LGPD).
 
 Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
 
-1. valida os campos (WhatsApp com DDD, cidade da lista ou "Outra cidade", consumo entre 80 e 20.000 kWh/mês, tipo de ligação opcional ("Não sei" usa bifásica), consentimento obrigatório e campo-armadilha contra robôs);
+1. valida os campos (WhatsApp com DDD, cidade da lista da região ou "Outra cidade" com a região escolhida, consumo entre 80 e 20.000 kWh/mês, tipo de ligação opcional ("Não sei" usa bifásica), consentimento obrigatório e campo-armadilha contra robôs);
 2. aplica limite por IP (padrão: 8 simulações a cada 15 minutos; acima disso responde 429);
-3. converte a conta em kWh dividindo pela tarifa configurada e dimensiona com o `SolarSizingEngine`;
-4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY, sem imposto sobre o kit) para o custo de kit mínimo e máximo por Wp e acrescenta o imposto por dentro do preço final, com a mesma fórmula do `PricingEngine` para a base `CUSTOMER_PRICE`: imposto = base × t / (1 − t), ou seja, preço = base / (1 − t);
-5. calcula a economia descontando o Fio B (Lei 14.300): da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga o Fio B por kWh (veja "Fio B da Celesc" abaixo);
-6. grava um lead da Pórtico com origem `simulador`, que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
-7. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` com a mensagem pré-preenchida.
+3. identifica a praça e a distribuidora da cidade, converte a conta em kWh pela tarifa dessa distribuidora e dimensiona com o `SolarSizingEngine`, usando a irradiação da praça;
+4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY, sem imposto sobre o kit) para o custo de kit mínimo e máximo por Wp da praça e acrescenta o imposto da praça por dentro do preço final, com a mesma fórmula do `PricingEngine` para a base `CUSTOMER_PRICE`: imposto = base × t / (1 − t), ou seja, preço = base / (1 − t);
+5. calcula a economia descontando o Fio B (Lei 14.300) da distribuidora: da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga o Fio B por kWh (veja "Distribuidoras e Fio B" abaixo);
+6. grava um lead da Pórtico com origem `simulador`, cidade, UF e praça (coluna `region`, por exemplo "Sul de Minas"), que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
+7. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` para o WhatsApp **da praça**, com a mensagem pré-preenchida.
 
 O resultado é sempre uma estimativa. A página informa que o orçamento final depende de visita técnica. Bateria/antiapagão não entra no preço: o interesse é registrado no lead e o armazenamento é orçado na visita.
 
+### Praças e cidades
+
+As praças ficam em `SIMULATOR_REGIONS`, em `pricing-config.js`. Cada cidade aponta para a distribuidora que a atende. A distribuidora de cada cidade foi conferida na relação de empreendimentos de geração distribuída da ANEEL (dados abertos, dez/2026).
+
+| Praça | Cidades (lista padrão) | Distribuidora | Irradiação (HSP) |
+| --- | --- | --- | --- |
+| SC: Grande Florianópolis | Florianópolis, São José, Biguaçu, Palhoça | Celesc | 4,47 h/dia: CRESESB SunData, Florianópolis, plano inclinado 22° N |
+| MG: Sul de Minas | Alfenas, Alterosa, Areado, Campo do Meio, Campos Gerais, Carmo do Rio Claro, Divisa Nova, Fama, Machado, Paraguaçu, Poço Fundo, Serrania, Três Pontas, Varginha | Cemig | 5,17 h/dia: CRESESB SunData, Alfenas, plano inclinado 21° N |
+
+- A irradiação vem do CRESESB SunData (Atlas Brasileiro de Energia Solar, 2ª edição, 2017), no plano inclinado de maior média anual, com o perfil dos 12 meses. É uma por praça: todas as cidades de MG usam Alfenas, e as de SC usam Florianópolis. O perfil mensal que já existia no `SolarSizingEngine` (média 5,1675) é exatamente o de Alfenas; antes desta mudança, as simulações de SC usavam esse valor.
+- Na área rural de Biguaçu (e em pequenas partes de Palhoça e São José), parte dos clientes é atendida pela cooperativa **CEREJ**, e não pela Celesc. O simulador usa a Celesc para essas cidades; a diferença aparece na visita técnica.
+- Poços de Caldas (cerca de 70 km de Alfenas) é atendida pela **DMED**, e não pela Cemig. A DMED já está cadastrada; para incluir a cidade, use `SIMULADOR_MG_CIDADES` (exemplo abaixo).
+- "Outra cidade" usa a distribuidora padrão da região escolhida (Celesc em SC, Cemig em MG) e fica marcada como fora da lista no lead.
+
+Para trocar a lista sem mexer no código, use `SIMULADOR_SC_CIDADES` ou `SIMULADOR_MG_CIDADES`, separando as cidades por vírgula. A cidade usa a distribuidora padrão da praça, a não ser que venha com `=DISTRIBUIDORA`:
+
+```text
+SIMULADOR_MG_CIDADES=Alfenas, Machado, Três Pontas, Varginha, Poços de Caldas=DMED
+```
+
+A mesma cidade não pode estar nas duas praças.
+
 ### Premissas e configuração
 
-Os padrões ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os valores técnicos e as taxas repetem os padrões do formulário comercial (`index.html`):
+Os padrões gerais ficam em `SIMULATOR_DEFAULTS`, em `pricing-config.js`. Os valores técnicos e as taxas repetem os padrões do formulário comercial (`index.html`):
 
 | Parâmetro | Padrão | Origem |
 | --- | --- | --- |
-| Tarifa (R$/kWh) | 1,15 | campo Tarifa do formulário comercial |
-| HSP (h/dia) | 5,1675 | média do perfil mensal do `SolarSizingEngine` |
+| Tarifa com tributos (R$/kWh) | Celesc 1,15; Cemig 1,17 | veja "Distribuidoras e Fio B" |
+| HSP (h/dia) | SC 4,47; MG 5,17 | CRESESB SunData, por praça |
 | Performance ratio | 0,74 | formulário comercial |
 | Módulo | 550 W | formulário comercial |
 | Ligação | informada pelo cliente; "Não sei" = bifásica | disponibilidade 30/50/100 kWh da tabela do `SolarSizingEngine` |
 | Lucro / instalação / engenharia | 49% / 23,08% / 12% sobre o kit | formulário comercial (modo LEGACY) |
-| Impostos | 0%, por dentro do preço final | `SIMULADOR_IMPOSTO_PCT`, só no simulador |
-| TUSD B1 residencial | 414,04 R$/MWh sem tributos | ANEEL REH nº 3.602/2026, Tabela 2 |
-| Tarifa B1 sem tributos (TUSD + TE) | 0,75975 R$/kWh | ANEEL REH nº 3.602/2026, Tabela 2 (TE 345,71 R$/MWh) |
-| TUSD compensada (SCEE, GD II) | 75,95% | ANEEL REH nº 3.602/2026, Tabela 4, período de 01/01/2027 a 21/06/2027 |
-| Fio B com tributos | ≈ 0,151 R$/kWh (calculado) | fórmula abaixo |
+| Impostos | 0%, por dentro do preço final | `SIMULADOR_IMPOSTO_PCT`, por praça, só no simulador |
 | Simultaneidade | 30% | premissa residencial usual, configurável |
-| Custo do kit (só equipamentos) por Wp (mín./máx.) | **sem padrão** | precisa ser configurado |
+| Custo do kit (só equipamentos) por Wp (mín./máx.) | **sem padrão** | precisa ser configurado, geral ou por praça |
 
-Enquanto o custo do kit por Wp não for configurado, o simulador mostra dimensionamento e economia, mas não exibe faixa de preço nem payback: a página informa que a faixa será enviada pelo WhatsApp. Não há preço inventado.
+Enquanto o custo do kit por Wp de uma praça não for configurado, o simulador mostra dimensionamento e economia dessa praça, mas não exibe faixa de preço nem payback: a página informa que a faixa será enviada pelo WhatsApp. Não há preço inventado.
 
-### Fio B da Celesc
+### Distribuidoras e Fio B
 
-Fonte: ANEEL, Resolução Homologatória nº 3.602, de 18/08/2026 (Revisão Tarifária Periódica 2026 da Celesc-DIS), vigente de 22/08/2026 a 21/08/2027. PDF publicado pela Celesc: https://www.celesc.com.br/arquivos/geral/RESOLUCAO-HOMOLOGATORIA-N-3.602-DE-18-DE-AGOSTO-DE-2026.pdf
+As distribuidoras ficam em `SIMULATOR_DISTRIBUTORS`, em `pricing-config.js`. Valores do B1 convencional residencial, sem tributos, da Resolução Homologatória (REH) vigente da ANEEL. Os números foram conferidos nas bases de dados abertos da ANEEL ["Tarifas homologadas das distribuidoras"](https://dadosabertos.aneel.gov.br/dataset/tarifas-distribuidoras-energia-eletrica) e ["Componentes tarifárias"](https://dadosabertos.aneel.gov.br/dataset/componentes-tarifarias), que reproduzem as tabelas das REH.
 
-- Tabela 2, B1 convencional residencial, sem tributos: TUSD 414,04 R$/MWh; TE 345,71 R$/MWh (total 0,75975 R$/kWh).
-- Tabela 4, percentuais de TUSD e TE usados no faturamento da energia compensada no SCEE, B1 convencional residencial, GD II: TUSD 80,76% de 22/06/2026 a 31/12/2026 e 75,95% de 01/01/2027 a 21/06/2027; TE 100%.
+| | Celesc | Cemig | DMED (Poços de Caldas) |
+| --- | --- | --- | --- |
+| REH ANEEL | nº 3.602/2026 | nº 3.589, de 26/05/2026 | nº 4.369, de 19/11/2026 |
+| Vigência | 22/08/2026 a 21/08/2027 | 28/05/2026 a 27/05/2027 | 22/11/2026 a 21/11/2027 |
+| TUSD B1 (R$/MWh) | 414,04 | 593,08 | 483,76 |
+| TE B1 (R$/MWh) | 345,71 | 310,21 | 220,12 |
+| Tarifa sem tributos (R$/kWh) | 0,75975 | 0,90329 | 0,70388 |
+| TUSD Fio B (R$/MWh) | 132,79 (32,07% da TUSD) | 268,19 (45,22% da TUSD) | 224,88 (46,49% da TUSD) |
+| TUSD compensada no SCEE, GD II, 2026 | 80,76% | 72,87% | 72,11% |
+| TUSD compensada no SCEE, GD II, 2027 (usada) | 75,95% | 66,08% | 65,14% |
+| Tarifa com tributos usada (R$/kWh) | 1,15 | 1,17 (estimada) | 0,91 (estimada) |
+| Fio B com tributos (R$/kWh, calculado) | ≈ 0,151 | ≈ 0,261 | ≈ 0,218 |
+| Próxima revisão | agosto de 2027 | maio de 2027 | novembro de 2027 |
 
-A parte da TUSD que não é compensada é o custo do Fio B por kWh injetado e compensado. Esse percentual já incorpora a transição da Lei 14.300, por isso não há percentual separado do Fio B: aplicá-lo de novo contaria a transição duas vezes. O padrão usa o percentual de 2027, que é o mais conservador e cobre a maior parte do período de retorno. A tarifa do simulador (1,15 R$/kWh) inclui tributos e a da ANEEL não, então o Fio B recebe o mesmo fator implícito:
+**TUSD compensada.** A Tabela 4 da REH da Celesc traz o percentual da TUSD usado no faturamento da energia compensada no SCEE. Esse percentual é 1 − (transição da Lei 14.300 × TUSD Fio B ÷ TUSD), com transição de 60% em 2026 e 75% em 2027; a fórmula reproduz exatamente os valores da Celesc (80,76% e 75,95%). Para a Cemig e a DMED, a tabela equivalente da REH não pôde ser baixada (o site da ANEEL bloqueia o acesso automático); o percentual foi calculado pela mesma fórmula com o componente TUSD Fio B oficial. **Confira na tabela da REH quando tiver acesso ao PDF.** O padrão usa o valor de 2027, mais conservador e que cobre a maior parte do período de retorno. Esse percentual já incorpora a transição da lei, por isso não há percentual separado do Fio B.
+
+**Tarifa com tributos.** A tarifa com tributos converte o valor da conta em kWh e calcula a economia:
+
+- Celesc: 1,15 R$/kWh, a tarifa de referência do formulário comercial. O fator implícito sobre a tarifa sem tributos é 1,15 ÷ 0,75975 = 1,514, maior do que só ICMS e PIS/COFINS explicariam (cerca de 1,28 com ICMS de 17%), e convém conferi-lo com uma fatura recente.
+- Cemig: 0,90329 ÷ (1 − ICMS 18%) ÷ (1 − PIS/COFINS 6%) = 1,1719, arredondado para 1,17 R$/kWh (fator 1,297). O ICMS de 18% para consumo residencial em MG é o do Decreto estadual nº 48.456/2022. O PIS/COFINS varia mês a mês; 6% é uma estimativa. **Confira com uma fatura recente da Cemig** e ajuste `SIMULADOR_CEMIG_TARIFA_KWH` se precisar.
+- DMED: mesmo fator estimado de MG, 0,70388 × 1,297 = 0,913, arredondado para 0,91.
+
+**Fio B por kWh.** A tarifa do simulador inclui tributos e a da ANEEL não, então o Fio B recebe o mesmo fator implícito de cada distribuidora:
 
 ```text
-Fio B com tributos = TUSD / 1000 × (1 − TUSD compensada) × (tarifa do simulador ÷ tarifa sem tributos)
-                   = 414,04 / 1000 × (1 − 0,7595) × (1,15 ÷ 0,75975)
-                   ≈ 0,0996 × 1,514 ≈ 0,151 R$/kWh
+Fio B com tributos = TUSD / 1000 × (1 − TUSD compensada) × (tarifa com tributos ÷ tarifa sem tributos)
+Celesc: 414,04 / 1000 × (1 − 0,7595) × (1,15 ÷ 0,75975) ≈ 0,0996 × 1,514 ≈ 0,151 R$/kWh
+Cemig:  593,08 / 1000 × (1 − 0,6608) × (1,17 ÷ 0,90329) ≈ 0,2012 × 1,295 ≈ 0,261 R$/kWh
 ```
 
-O código faz a conta a partir dos parâmetros. **Revise os valores a cada reajuste anual da Celesc (próximo em agosto de 2027)** e, ao virar o período da Tabela 4, confira o percentual de TUSD compensada.
+O código faz a conta a partir dos parâmetros. **Revise os valores a cada reajuste anual de cada distribuidora** e, ao virar o ano, confira o percentual de TUSD compensada.
 
-Variáveis de ambiente (veja `.env.example`):
+Fonte da Celesc em PDF: https://www.celesc.com.br/arquivos/geral/RESOLUCAO-HOMOLOGATORIA-N-3.602-DE-18-DE-AGOSTO-DE-2026.pdf. Tarifas da Cemig publicadas pela distribuidora: https://www.cemig.com.br/valores-e-tarifas/tarifas-vigentes/ (B1 residencial normal, bandeira verde, antes de impostos: 0,90329 R$/kWh, igual à soma TUSD + TE acima).
 
-- `SIMULADOR_WHATSAPP` — número que recebe as mensagens, com DDD (ex.: `48999990000`; o `55` é adicionado se faltar). Vazio: o botão do WhatsApp fica oculto e a página diz que a equipe vai chamar o cliente.
-- `SIMULADOR_TARIFA_KWH` — tarifa usada na conversão e na economia (padrão 1,15).
-- `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` — custo do kit (só equipamentos) por Wp, em R$/Wp, para os extremos da faixa. Não inclua lucro, instalação, engenharia nem impostos: o motor de precificação soma esses itens. Configure os dois juntos.
-- `SIMULADOR_IMPOSTO_PCT` — imposto em % aplicado só no simulador (padrão 0), por dentro do preço final: preço = base / (1 − imposto). Não altera a taxa do formulário comercial nem das propostas internas.
-- `SIMULADOR_TUSD_B1_MWH` — TUSD B1 convencional residencial em R$/MWh, sem tributos (padrão 414,04).
-- `SIMULADOR_TUSD_COMPENSADA_PCT` — percentual da TUSD compensada no SCEE (padrão 75,95).
-- `SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH` — tarifa B1 sem tributos, TUSD + TE (padrão 0,75975).
-- `SIMULADOR_FIO_B_KWH` — opcional: Fio B final em R$/kWh, com tributos, que substitui o cálculo. Use `0` para não descontar o Fio B.
+### Variáveis de ambiente
+
+Veja `.env.example`. Valores **gerais** valem para as duas praças; `SIMULADOR_SC_*` e `SIMULADOR_MG_*` substituem só naquela praça.
+
+Por praça (geral ou com `SC_`/`MG_`):
+
+- `SIMULADOR_WHATSAPP`, `SIMULADOR_SC_WHATSAPP`, `SIMULADOR_MG_WHATSAPP` — número que recebe as mensagens, com DDD (ex.: `48999990000`; o `55` é adicionado se faltar). Vazio: o botão do WhatsApp fica oculto e a página diz que a equipe vai chamar o cliente.
+- `SIMULADOR_KIT_CUSTO_WP_MIN` e `SIMULADOR_KIT_CUSTO_WP_MAX` (ou `SIMULADOR_MG_KIT_CUSTO_WP_MIN`...) — custo do kit (só equipamentos) por Wp, em R$/Wp, para os extremos da faixa. Não inclua lucro, instalação, engenharia nem impostos: o motor de precificação soma esses itens. Configure os dois juntos.
+- `SIMULADOR_IMPOSTO_PCT` (ou `SIMULADOR_SC_IMPOSTO_PCT`, `SIMULADOR_MG_IMPOSTO_PCT`) — imposto em % aplicado só no simulador (padrão 0), por dentro do preço final: preço = base / (1 − imposto). Não altera a taxa do formulário comercial nem das propostas internas.
+- `SIMULADOR_SC_HSP`, `SIMULADOR_MG_HSP` — HSP médio da praça em h/dia, se quiser substituir o do CRESESB.
+- `SIMULADOR_SC_CIDADES`, `SIMULADOR_MG_CIDADES` — lista de cidades da praça (veja "Praças e cidades").
+
+Por distribuidora (`CELESC`, `CEMIG` ou `DMED` no lugar de `<D>`):
+
+- `SIMULADOR_<D>_TARIFA_KWH` — tarifa com tributos usada na conversão e na economia.
+- `SIMULADOR_<D>_TUSD_B1_MWH` — TUSD B1 convencional residencial em R$/MWh, sem tributos.
+- `SIMULADOR_<D>_TUSD_COMPENSADA_PCT` — percentual da TUSD compensada no SCEE.
+- `SIMULADOR_<D>_TARIFA_SEM_TRIBUTOS_KWH` — tarifa B1 sem tributos, TUSD + TE.
+- `SIMULADOR_<D>_FIO_B_KWH` — opcional: Fio B final em R$/kWh, com tributos, que substitui o cálculo. Use `0` para não descontar o Fio B.
+- Os nomes antigos sem distribuidora (`SIMULADOR_TARIFA_KWH`, `SIMULADOR_TUSD_B1_MWH`, `SIMULADOR_TUSD_COMPENSADA_PCT`, `SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH`, `SIMULADOR_FIO_B_KWH`) continuam valendo, **só para a Celesc**.
+
+Gerais:
+
 - `SIMULADOR_SIMULTANEIDADE_PCT` — parte da geração consumida na hora, que não paga Fio B (padrão 30, residencial).
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
 

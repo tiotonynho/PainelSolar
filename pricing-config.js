@@ -31,15 +31,14 @@ const PRICING_CONFIG = Object.freeze({
 
 // Parâmetros do simulador público (/simular). Os valores técnicos e as taxas
 // LEGACY repetem os padrões já usados no formulário comercial (index.html):
-// tarifa 1,15 R$/kWh, HSP 5,1675 h/dia (média do perfil mensal do
-// SolarSizingEngine), performance ratio 0,74, módulo de 550 W, lucro 49%,
-// instalação 23,08%, engenharia 12% e impostos 0%. A ligação BIPHASIC usa a
-// disponibilidade de 50 kWh da tabela do SolarSizingEngine.
+// performance ratio 0,74, módulo de 550 W, lucro 49%, instalação 23,08%,
+// engenharia 12% e impostos 0%. A ligação BIPHASIC usa a disponibilidade de
+// 50 kWh da tabela do SolarSizingEngine.
+// Tarifa, Fio B e irradiação variam por praça e distribuidora: veja
+// SIMULATOR_DISTRIBUTORS e SIMULATOR_REGIONS abaixo.
 // O custo do kit por Wp NÃO tem padrão: sem ele o simulador não mostra faixa
 // de preço. Configure-o por variáveis de ambiente (ver .env.example e README).
 const SIMULATOR_DEFAULTS = Object.freeze({
-  tariffPerKwh: 1.15,
-  hsp: 5.1675,
   performanceRatio: 0.74,
   modulePowerWp: 550,
   connectionType: 'BIPHASIC',
@@ -51,26 +50,96 @@ const SIMULATOR_DEFAULTS = Object.freeze({
   rateLimitWindowMs: 15 * 60 * 1000,
   // Imposto do simulador, por dentro do preço final (base CUSTOMER_PRICE). Padrão 0.
   taxOnPriceRate: 0,
-  // Fio B (Lei 14.300) da Celesc: ANEEL, Resolução Homologatória nº 3.602, de
-  // 18/08/2026 (RTP 2026 da Celesc-DIS), vigente de 22/08/2026 a 21/08/2027.
-  // Valores sem tributos. Revisar a cada reajuste anual da Celesc (próximo: ago/2027).
-  // Tabela 2, B1 convencional residencial: TUSD 414,04 R$/MWh; TE 345,71 R$/MWh.
-  tusdB1PerMwh: 414.04,
-  tariffWithoutTaxesPerKwh: 0.75975,
-  // Tabela 4, SCEE GD II, B1 residencial: TUSD compensada 75,95% em 01/01/2027 a
-  // 21/06/2027 (80,76% até 31/12/2026). Usa 2027, mais conservador. Já inclui a
-  // transição da Lei 14.300: não há percentual separado do Fio B.
-  tusdCompensatedRate: 0.7595,
-  // Custo do Fio B por kWh injetado e compensado, já com tributos. null = calcular:
-  // TUSD/1000 × (1 − TUSD compensada) × (tarifa com tributos ÷ tarifa sem tributos).
-  fioBPerKwh: null,
   // Parcela da geração consumida no instante em que é gerada (não passa pela
   // rede e não paga Fio B). Padrão de 30% para residencial, configurável.
   simultaneityRate: 0.30,
   minConsumptionKwh: 80,
-  maxConsumptionKwh: 20000,
-  cities: Object.freeze(['Florianópolis', 'Biguaçu', 'Palhoça'])
+  maxConsumptionKwh: 20000
 });
 
-return {PRICING_CONFIG, PRICING_MODES, TAX_BASES, COMMISSION_BASES, FREIGHT_STATUSES, SIMULATOR_DEFAULTS};
+// Distribuidoras (B1 convencional residencial). Valores sem tributos da Resolução
+// Homologatória (REH) da ANEEL vigente, conferidos na base de dados abertos da ANEEL
+// "Tarifas homologadas" e "Componentes tarifárias" (dadosabertos.aneel.gov.br).
+// TUSD compensada no SCEE (GD II): 1 − transição da Lei 14.300 × (TUSD Fio B ÷ TUSD).
+// A transição é 60% em 2026 e 75% em 2027; usamos 2027, mais conservador. Na Celesc
+// a fórmula reproduz a Tabela 4 da REH 3.602/2026 (80,76% e 75,95%).
+// tariffPerKwh é a tarifa com tributos usada para converter a conta em kWh e calcular
+// a economia. Revisar a cada reajuste anual de cada distribuidora.
+const SIMULATOR_DISTRIBUTORS = Object.freeze({
+  CELESC: Object.freeze({
+    name: 'Celesc',
+    state: 'SC',
+    source: 'ANEEL REH nº 3.602/2026 (Celesc-DIS), vigente de 22/08/2026 a 21/08/2027',
+    nextReview: 'agosto de 2027',
+    tusdB1PerMwh: 414.04,
+    teB1PerMwh: 345.71,
+    tariffWithoutTaxesPerKwh: 0.75975,
+    // Tabela 4, 01/01/2027 a 21/06/2027 (80,76% até 31/12/2026). Fio B 132,79 R$/MWh.
+    tusdCompensatedRate: 0.7595,
+    // Tarifa com tributos de referência do formulário comercial (fator implícito 1,514).
+    tariffPerKwh: 1.15,
+    fioBPerKwh: null
+  }),
+  CEMIG: Object.freeze({
+    name: 'Cemig',
+    state: 'MG',
+    source: 'ANEEL REH nº 3.589/2026 (Cemig-D), vigente de 28/05/2026 a 27/05/2027',
+    nextReview: 'maio de 2027',
+    tusdB1PerMwh: 593.08,
+    teB1PerMwh: 310.21,
+    tariffWithoutTaxesPerKwh: 0.90329,
+    // TUSD Fio B 268,19 R$/MWh = 45,22% da TUSD: 72,87% em 2026 e 66,08% em 2027.
+    tusdCompensatedRate: 0.6608,
+    // 0,90329 ÷ (1 − ICMS 18%) ÷ (1 − PIS/COFINS 6% estimado) = 1,1719 (fator 1,297).
+    tariffPerKwh: 1.17,
+    fioBPerKwh: null
+  }),
+  DMED: Object.freeze({
+    name: 'DME Distribuição (DMED)',
+    state: 'MG',
+    source: 'ANEEL REH nº 4.369/2026 (DMED), vigente de 22/11/2026 a 21/11/2027',
+    nextReview: 'novembro de 2027',
+    tusdB1PerMwh: 483.76,
+    teB1PerMwh: 220.12,
+    tariffWithoutTaxesPerKwh: 0.70388,
+    // TUSD Fio B 224,88 R$/MWh = 46,49% da TUSD: 72,11% em 2026 e 65,14% em 2027.
+    tusdCompensatedRate: 0.6514,
+    // Mesmo fator de tributos estimado de MG: 0,70388 × 1,297 = 0,913.
+    tariffPerKwh: 0.91,
+    fioBPerKwh: null
+  })
+});
+
+// Praças de atendimento. Cada cidade aponta para a distribuidora que a atende
+// (conferido na relação de empreendimentos de GD da ANEEL). A irradiação (HSP) é a
+// do CRESESB SunData (Atlas Brasileiro de Energia Solar, 2ª ed., 2017), no plano
+// inclinado de maior média anual, no ponto da cidade de referência da praça.
+// Kit, imposto e WhatsApp podem ser trocados por praça nas variáveis de ambiente.
+const SIMULATOR_REGIONS = Object.freeze({
+  SC: Object.freeze({
+    label: 'Grande Florianópolis',
+    state: 'SC',
+    defaultDistributor: 'CELESC',
+    // Florianópolis (27,601° S; 48,549° O), inclinação 22° N: média 4,47 kWh/m²·dia.
+    hspSource: 'CRESESB SunData, Florianópolis/SC, plano inclinado 22° N',
+    monthlyHspProfile: Object.freeze([5.44, 5.32, 4.95, 4.34, 3.84, 3.37, 3.45, 4.06, 3.82, 4.34, 5.20, 5.49]),
+    cities: Object.freeze([
+      Object.freeze({name: 'Florianópolis', distributor: 'CELESC'}),
+      Object.freeze({name: 'São José', distributor: 'CELESC'}),
+      Object.freeze({name: 'Biguaçu', distributor: 'CELESC'}),
+      Object.freeze({name: 'Palhoça', distributor: 'CELESC'})
+    ])
+  }),
+  MG: Object.freeze({
+    label: 'Sul de Minas',
+    state: 'MG',
+    defaultDistributor: 'CEMIG',
+    // Alfenas (21,401° S; 45,949° O), inclinação 21° N: média 5,17 kWh/m²·dia.
+    hspSource: 'CRESESB SunData, Alfenas/MG, plano inclinado 21° N',
+    monthlyHspProfile: Object.freeze([5.18, 5.61, 5.09, 5.19, 4.82, 4.67, 4.98, 5.70, 5.38, 5.33, 4.94, 5.13]),
+    cities: Object.freeze(['Alfenas', 'Alterosa', 'Areado', 'Campo do Meio', 'Campos Gerais', 'Carmo do Rio Claro', 'Divisa Nova', 'Fama', 'Machado', 'Paraguaçu', 'Poço Fundo', 'Serrania', 'Três Pontas', 'Varginha'].map(name => Object.freeze({name, distributor: 'CEMIG'})))
+  })
+});
+
+return {PRICING_CONFIG, PRICING_MODES, TAX_BASES, COMMISSION_BASES, FREIGHT_STATUSES, SIMULATOR_DEFAULTS, SIMULATOR_DISTRIBUTORS, SIMULATOR_REGIONS};
 });

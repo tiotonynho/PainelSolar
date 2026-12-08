@@ -8,6 +8,24 @@
   const brl=value=>value.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:0,maximumFractionDigits:0});
   const num=(value,digits=0)=>value.toLocaleString('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 
+  // Cidades por região vêm de /api/public/simulador/config (lista configurável no servidor).
+  let regions=[];
+  function fillCities(){
+    const city=form.elements.city,region=regions.find(item=>item.id===form.elements.region.value),previous=city.value;
+    city.replaceChildren(new Option(region?'Selecione':'Escolha a região primeiro',''));
+    if(region){for(const name of region.cities)city.add(new Option(name,name));city.add(new Option('Outra cidade','Outra'));}
+    city.disabled=!region;
+    if(region&&[...city.options].some(option=>option.value===previous))city.value=previous;
+  }
+  fetch('/api/public/simulador/config').then(response=>response.ok?response.json():Promise.reject()).then(config=>{
+    regions=config.regions||[];
+    const select=form.elements.region,current=select.value;
+    select.replaceChildren(new Option('Selecione',''),...regions.map(region=>new Option(`${region.label} (${region.state})`,region.id)));
+    if(regions.some(region=>region.id===current))select.value=current;
+    fillCities();syncFields();
+  }).catch(()=>{status.className='form-status error';status.textContent='Não foi possível carregar as cidades. Recarregue a página.';});
+  form.elements.region.addEventListener('change',fillCities);
+
   function syncFields(){
     const mode=form.elements.inputMode.value;
     $('#billField').classList.toggle('sim-hidden',mode!=='bill');
@@ -31,6 +49,7 @@
     const mark=(el,bad)=>{el.setAttribute('aria-invalid',bad?'true':'false');if(bad)errors.push(el);};
     mark(f.name,f.name.value.trim().length<2);
     mark(f.phone,f.phone.value.replace(/\D/g,'').length<10);
+    mark(f.region,!f.region.value);
     mark(f.city,!f.city.value);
     mark(f.otherCity,f.city.value==='Outra'&&f.otherCity.value.trim().length<2);
     const mode=f.inputMode.value,field=mode==='bill'?f.billAmount:f.consumptionKwh;
@@ -47,7 +66,7 @@
     if(!form.elements.privacyAccepted.checked){status.className='form-status error';status.textContent='Para continuar, confirme que concorda com o uso dos dados.';form.elements.privacyAccepted.focus();return;}
     const f=form.elements,mode=f.inputMode.value;
     const payload={
-      name:f.name.value,phone:f.phone.value,city:f.city.value,otherCity:f.otherCity.value,
+      name:f.name.value,phone:f.phone.value,region:f.region.value,city:f.city.value,otherCity:f.otherCity.value,
       roofType:f.roofType.value,connectionType:f.connectionType.value,wantsBattery:f.wantsBattery.checked,privacyAccepted:true,website:f.website.value,
       ...(mode==='bill'?{billAmount:f.billAmount.value}:{consumptionKwh:f.consumptionKwh.value})
     };
@@ -73,7 +92,7 @@
     const price=out('price');
     price.classList.toggle('sim-muted',!s.priceRange);
     price.textContent=s.priceRange?`${brl(s.priceRange.min)} a ${brl(s.priceRange.max)}`:'Informamos a faixa de investimento pelo WhatsApp, junto com a análise do seu imóvel.';
-    out('tariff').textContent=`tarifa de referência de R$ ${num(s.tariffPerKwh,2)}/kWh, com ligação ${({MONOPHASIC:'monofásica',BIPHASIC:'bifásica',TRIPHASIC:'trifásica'})[s.connectionType]}`;
+    out('tariff').textContent=`tarifa de referência de R$ ${num(s.tariffPerKwh,2)}/kWh${s.distributorName?` (${s.distributorName})`:''}, com ligação ${({MONOPHASIC:'monofásica',BIPHASIC:'bifásica',TRIPHASIC:'trifásica'})[s.connectionType]}`;
     out('fioB').textContent=s.fioB.applied?`A economia já desconta o Fio B (Lei 14.300) sobre a energia injetada na rede: cerca de ${brl(s.fioB.monthlyCost)}/mês.`:'A economia ainda não desconta o Fio B (Lei 14.300), que reduz um pouco o valor real.';
     $('#simBatteryNote').classList.toggle('sim-hidden',!s.wantsBattery);
     const whatsapp=$('#simWhatsapp');

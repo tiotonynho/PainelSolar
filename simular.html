@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="Simule em 1 minuto quanto você pode economizar com energia solar em Florianópolis, Biguaçu e Palhoça. Pórtico Solar Energy.">
+<meta name="description" content="Simule em 1 minuto quanto você pode economizar com energia solar na Grande Florianópolis (SC) e no Sul de Minas (MG). Pórtico Solar Energy.">
 <meta name="theme-color" content="#082f25">
 <title>Simulador solar | Pórtico Solar Energy</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,9 +14,9 @@
 <body class="portico-page sim-page" data-company="portico">
 <header class="sim-header portico-theme">
   <img class="sim-logo" src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy">
-  <span class="eyebrow">SIMULADOR SOLAR · GRANDE FLORIANÓPOLIS</span>
+  <span class="eyebrow">SIMULADOR SOLAR · SC E SUL DE MINAS</span>
   <h1>Quanto você pode <em>economizar</em> com energia solar?</h1>
-  <p>Responda em 1 minuto e veja na hora uma estimativa do seu sistema. Atendemos Florianópolis, Biguaçu e Palhoça.</p>
+  <p>Responda em 1 minuto e veja na hora uma estimativa do seu sistema. Atendemos a Grande Florianópolis (SC) e Alfenas e região, no Sul de Minas (MG).</p>
 </header>
 <main class="sim-main">
   <form class="sim-card" id="simForm" novalidate>
@@ -24,11 +24,16 @@
       <legend><b>1</b> Seus dados</legend>
       <label>Nome<input name="name" autocomplete="name" required maxlength="120" placeholder="Como podemos chamar você?"></label>
       <label>WhatsApp com DDD<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="(48) 99999-9999"></label>
-      <label>Cidade da instalação
-        <select name="city" required>
+      <label>Região
+        <select name="region" required>
           <option value="">Selecione</option>
-          <option>Florianópolis</option><option>Biguaçu</option><option>Palhoça</option>
-          <option value="Outra">Outra cidade</option>
+          <option value="SC">Grande Florianópolis (SC)</option>
+          <option value="MG">Sul de Minas (MG)</option>
+        </select>
+      </label>
+      <label>Cidade da instalação
+        <select name="city" required disabled>
+          <option value="">Escolha a região primeiro</option>
         </select>
       </label>
       <label class="sim-hidden" id="otherCityField">Qual cidade?<input name="otherCity" maxlength="120" placeholder="Nome da cidade"><small>Vamos verificar se conseguimos atender a sua região.</small></label>
@@ -96,7 +101,7 @@
     <button class="sim-again" type="button" id="simAgain">Fazer nova simulação</button>
   </section>
 </main>
-<footer class="brand-footer sim-footer"><img src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy" width="140"><span>Pórtico Solar Energy · Florianópolis, Biguaçu e Palhoça (SC)</span><a href="/privacidade">Privacidade</a></footer>
+<footer class="brand-footer sim-footer"><img src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy" width="140"><span>Pórtico Solar Energy · Grande Florianópolis (SC) e Sul de Minas (MG)</span><a href="/privacidade">Privacidade</a></footer>
 <script src="simulador.js"></script>
 </body>
 </html>

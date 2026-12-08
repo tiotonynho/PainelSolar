@@ -167,8 +167,8 @@ nano /etc/solarpro/solarpro.env
 
 Confira principalmente:
 
-- `SIMULADOR_WHATSAPP`: o número que recebe as mensagens, com DDD (por exemplo `48991601152`).
-- Custo do kit, imposto e Fio B: já vêm com os valores aprovados. Revise o Fio B a cada reajuste da Celesc (o próximo é em agosto de 2027).
+- `SIMULADOR_SC_WHATSAPP` e `SIMULADOR_MG_WHATSAPP`: os números que recebem as mensagens de cada praça, com DDD (SC `48991601152`, Sul de Minas `35984092508`).
+- Custo do kit, imposto, tarifas e Fio B: já vêm com os valores aprovados para as duas praças. Revise os valores de cada distribuidora a cada reajuste: Cemig em maio e Celesc em agosto (veja "Distribuidoras e Fio B" no README principal).
 - `PUBLIC_URL=https://painelsolarbr.com.br`: o domínio do site. É o único lugar onde ele é definido. Se um dia mudar, rode `bash /opt/solarpro/app/deploy/configurar-caddy.sh` e `systemctl restart solarpro`.
 - `PUBLIC_FEATURES=simulador`: deixa público só o simulador (a raiz `/` leva para `/simular`). Para enviar **links de proposta e contrato** aos clientes por este servidor, troque por `PUBLIC_FEATURES=simulador,cliente`.
 

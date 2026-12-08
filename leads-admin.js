@@ -88,7 +88,7 @@
     header.append(heading,badge(lead.status));panel.append(header);
 
     const metrics=node('div',undefined,'diagnostic-metrics');
-    metrics.append(metric('E-mail',lead.email,'mailto:'+lead.email),metric('Telefone / WhatsApp',lead.phone,lead.phone?(lead.source==='simulador'?'https://wa.me/55'+lead.phone.replace(/\D/g,''):'tel:'+lead.phone.replace(/[^\d+]/g,'')):null),metric('Serviço',lead.service),metric('Responsável',lead.assignedName||'Sem responsável'));
+    metrics.append(metric('E-mail',lead.email,'mailto:'+lead.email),metric('Telefone / WhatsApp',lead.phone,lead.phone?(lead.source==='simulador'?'https://wa.me/55'+lead.phone.replace(/\D/g,''):'tel:'+lead.phone.replace(/[^\d+]/g,'')):null),metric('Serviço',lead.service),...(lead.region?[metric('Praça',lead.region)]:[]),metric('Responsável',lead.assignedName||'Sem responsável'));
     panel.append(metrics);
     if(lead.notes){const notes=node('div',undefined,'lead-notes');notes.append(node('small','Mensagem do cliente'),node('p',lead.notes));panel.append(notes);}
 

@@ -2,24 +2,34 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const Simulator=require('../simulator-service');
 const SolarSizingEngine=require('../solar-sizing-engine');
 const PricingEngine=require('../pricing-engine');
-const {SIMULATOR_DEFAULTS}=require('../pricing-config');
+const {SIMULATOR_DEFAULTS,SIMULATOR_DISTRIBUTORS,SIMULATOR_REGIONS}=require('../pricing-config');
 const {createServer}=require('../server');
 
 // SIMULADOR_FIO_B_KWH=0 isola o cálculo de preço; o Fio B tem testes próprios.
 const priced={SIMULADOR_KIT_CUSTO_WP_MIN:'2,00',SIMULADOR_KIT_CUSTO_WP_MAX:'2,50',SIMULADOR_FIO_B_KWH:'0'};
 const validInput={name:'Ana Silva',phone:'(48) 99999-1111',city:'Palhoça',roofType:'TILE',billAmount:'460',privacyAccepted:true};
 const closeTo=(actual,expected,tolerance=1e-9)=>assert.ok(Math.abs(actual-expected)<=tolerance,`expected ${expected}, got ${actual}`);
+// Parâmetros efetivos da praça SC (Celesc), no formato plano usado pelo cálculo.
+const sc=config=>Simulator.resolveSimulationConfig(config,'SC','CELESC');
+const average=values=>values.reduce((a,b)=>a+b,0)/values.length;
 
 test('configuração do simulador usa os padrões documentados e aceita variáveis de ambiente',()=>{
   const defaults=Simulator.loadSimulatorConfig({});
-  assert.equal(defaults.tariffPerKwh,SIMULATOR_DEFAULTS.tariffPerKwh);
-  assert.equal(defaults.kitCostPerWpMin,null);
-  assert.equal(defaults.whatsappNumber,'');
-  closeTo(defaults.hsp,SolarSizingEngine.DEFAULT_MONTHLY_HSP.reduce((a,b)=>a+b,0)/12,1e-9);
+  assert.deepEqual(defaults.regionOrder,['SC','MG']);
+  assert.equal(defaults.distributors.CELESC.tariffPerKwh,SIMULATOR_DISTRIBUTORS.CELESC.tariffPerKwh);
+  assert.equal(defaults.distributors.CEMIG.tariffPerKwh,SIMULATOR_DISTRIBUTORS.CEMIG.tariffPerKwh);
+  for(const id of ['SC','MG']){
+    assert.equal(defaults.regions[id].kitCostPerWpMin,null);
+    assert.equal(defaults.regions[id].whatsappNumber,'');
+    closeTo(defaults.regions[id].hsp,average(SIMULATOR_REGIONS[id].monthlyHspProfile));
+  }
   const custom=Simulator.loadSimulatorConfig({...priced,SIMULADOR_TARIFA_KWH:'0,98',SIMULADOR_WHATSAPP:'(48) 99999-0000'});
-  assert.equal(custom.tariffPerKwh,0.98);
-  assert.equal(custom.kitCostPerWpMin,2);assert.equal(custom.kitCostPerWpMax,2.5);
-  assert.equal(custom.whatsappNumber,'5548999990000');
+  assert.equal(custom.distributors.CELESC.tariffPerKwh,0.98,'nomes antigos valem para a Celesc');
+  assert.equal(custom.distributors.CEMIG.tariffPerKwh,SIMULATOR_DISTRIBUTORS.CEMIG.tariffPerKwh,'e não para a Cemig');
+  for(const id of ['SC','MG']){
+    assert.equal(custom.regions[id].kitCostPerWpMin,2);assert.equal(custom.regions[id].kitCostPerWpMax,2.5);
+    assert.equal(custom.regions[id].whatsappNumber,'5548999990000');
+  }
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_KIT_CUSTO_WP_MIN:'2'}),/juntos/);
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_KIT_CUSTO_WP_MIN:'3',SIMULADOR_KIT_CUSTO_WP_MAX:'2'}),/máximo/);
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_KWH:'abc'}),/inválida/);
@@ -32,7 +42,8 @@ test('simulação converte a conta em kWh pela tarifa e usa o SolarSizingEngine 
   closeTo(input.consumptionKwh,460/1.15);
   assert.equal(input.phone,'48999991111');
   const result=Simulator.simulate(input,config);
-  const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:400,connectionType:'BIPHASIC',hsp:config.hsp,performanceRatio:config.performanceRatio,modulePowerWp:config.modulePowerWp});
+  const flat=sc(config);
+  const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:400,connectionType:'BIPHASIC',hsp:flat.hsp,monthlyHspProfile:flat.monthlyHspProfile,performanceRatio:config.performanceRatio,modulePowerWp:config.modulePowerWp});
   assert.equal(result.moduleCount,sizing.moduleCount);
   closeTo(result.installedKwp,sizing.installedDcPowerWp/1000);
   closeTo(result.monthlyGenerationKwh,sizing.estimatedMonthlyGenerationKwh);
@@ -64,7 +75,10 @@ test('validação do simulador rejeita dados incompletos ou suspeitos',()=>{
     [{...validInput,name:'A'},/nome/],
     [{...validInput,phone:'9999'},/WhatsApp/],
     [{...validInput,city:'São Paulo'},/cidade/],
-    [{...validInput,city:'Outra',otherCity:''},/cidade/],
+    [{...validInput,city:'Outra',region:'SC',otherCity:''},/cidade/],
+    [{...validInput,city:'Outra',otherCity:'Lavras'},/região/],
+    [{...validInput,region:'RJ'},/região/],
+    [{...validInput,region:'MG'},/não pertence/],
     [{...validInput,roofType:'PALHA'},/telhado/],
     [{...validInput,billAmount:''},/conta/],
     [{...validInput,billAmount:'abc'},/números/],
@@ -73,8 +87,12 @@ test('validação do simulador rejeita dados incompletos ou suspeitos',()=>{
     [{...validInput,website:'http://spam'},/Não foi possível/]
   ];
   for(const [data,message] of invalid)assert.throws(()=>Simulator.validateSimulatorInput(data,config),message);
-  const other=Simulator.validateSimulatorInput({...validInput,city:'Outra',otherCity:'São José'},config);
-  assert.equal(other.city,'São José');assert.equal(other.outsideServiceArea,true);
+  const other=Simulator.validateSimulatorInput({...validInput,city:'Outra',region:'SC',otherCity:'Antônio Carlos'},config);
+  assert.equal(other.city,'Antônio Carlos');assert.equal(other.outsideServiceArea,true);assert.equal(other.region,'SC');assert.equal(other.distributor,'CELESC');
+  const otherMg=Simulator.validateSimulatorInput({...validInput,city:'Outra',region:'mg',otherCity:'Lavras'},config);
+  assert.equal(otherMg.region,'MG');assert.equal(otherMg.state,'MG');assert.equal(otherMg.distributor,'CEMIG');
+  const listed=Simulator.validateSimulatorInput({...validInput,city:'São José',region:'SC'},config);
+  assert.equal(listed.outsideServiceArea,false);assert.equal(listed.region,'SC');
   assert.equal(Simulator.validateSimulatorInput({...validInput,phone:'+55 48 99999-1111'},config).phone,'48999991111');
 });
 
@@ -106,7 +124,10 @@ test('rota pública do simulador salva lead com origem "simulador", aplica limit
   assert.equal(page.status,200);assert.match(page.data,/Simulador solar/);assert.match(page.data,/Política de privacidade/);
   assert.equal((await request('/simulador.js')).status,200);
   const config=await request('/api/public/simulador/config');
-  assert.deepEqual(config.data.cities,['Florianópolis','Biguaçu','Palhoça']);
+  assert.deepEqual(config.data.regions.map(region=>region.id),['SC','MG']);
+  assert.deepEqual(config.data.regions[0].cities,['Florianópolis','São José','Biguaçu','Palhoça']);
+  assert.ok(config.data.regions[1].cities.includes('Alfenas'));
+  assert.equal(config.data.regions[1].distributor,'Cemig');
   assert.equal(config.data.priceRangeAvailable,true);assert.equal(config.data.whatsappAvailable,true);
 
   const created=await request('/api/public/simulador','POST',{...validInput,wantsBattery:true});
@@ -129,7 +150,7 @@ test('rota pública do simulador salva lead com origem "simulador", aplica limit
   assert.equal(leads.status,200);assert.equal(leads.data.total,2);
   const lead=leads.data.items.find(item=>item.protocol===created.data.protocol);
   assert.equal(lead.source,'simulador');assert.equal(lead.company,'portico');
-  assert.equal(lead.phone,'48999991111');assert.equal(lead.email,'');assert.equal(lead.city,'Palhoça');assert.equal(lead.state,'SC');
+  assert.equal(lead.phone,'48999991111');assert.equal(lead.email,'');assert.equal(lead.city,'Palhoça');assert.equal(lead.state,'SC');assert.equal(lead.region,'Grande Florianópolis');
   assert.match(lead.service,/Simulador solar \+ bateria/);
   assert.match(lead.notes,/kWp/);assert.match(lead.notes,/Faixa de investimento/);
 });
@@ -147,7 +168,7 @@ test('lead sem e-mail continua exigindo WhatsApp válido',async t=>{
 test('SIMULADOR_IMPOSTO_PCT incide por dentro do preço final só no simulador',()=>{
   const base=Simulator.loadSimulatorConfig(priced);
   const taxed=Simulator.loadSimulatorConfig({...priced,SIMULADOR_IMPOSTO_PCT:'8'});
-  assert.equal(base.taxOnPriceRate,0);assert.equal(taxed.taxOnPriceRate,0.08);
+  assert.equal(base.regions.SC.taxOnPriceRate,0);assert.equal(taxed.regions.SC.taxOnPriceRate,0.08);assert.equal(taxed.regions.MG.taxOnPriceRate,0.08);
   assert.equal(taxed.legacyRates.taxRateDecimal,0,'não há imposto sobre o kit');
   assert.equal(SIMULATOR_DEFAULTS.legacyRates.taxRateDecimal,0,'padrão compartilhado não é alterado');
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_IMPOSTO_PCT:'100'}),/menor que 100/);
@@ -163,17 +184,17 @@ test('SIMULADOR_IMPOSTO_PCT incide por dentro do preço final só no simulador',
 
 test('economia desconta o Fio B só da energia injetada e compensada',()=>{
   const config=Simulator.loadSimulatorConfig({...priced,SIMULADOR_FIO_B_KWH:'0,20'});
-  assert.equal(config.simultaneityRate,0.3);assert.equal(config.fioBPerKwh,0.2);assert.equal(config.fioBSource,'configured');
-  const savings=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},config);
+  assert.equal(config.simultaneityRate,0.3);assert.equal(sc(config).fioBPerKwh,0.2);assert.equal(sc(config).fioBSource,'configured');
+  const savings=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},sc(config));
   assert.equal(savings.compensatedKwh,380);
   assert.equal(savings.selfConsumedKwh,120);
   closeTo(savings.injectedCompensatedKwh,260);
   closeTo(savings.fioBMonthlyCost,260*0.2);
   closeTo(savings.monthlySavings,380*1.15-260*0.2,1e-9);
-  const noFioB=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0'}));
+  const noFioB=Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},sc(Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0'})));
   assert.equal(noFioB.fioBApplied,false);closeTo(noFioB.monthlySavings,380*1.15);
   const custom=Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0.2',SIMULADOR_SIMULTANEIDADE_PCT:'50'});
-  closeTo(Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},custom).fioBMonthlyCost,(380-200)*0.2);
+  closeTo(Simulator.calculateSavings({monthlyGenerationKwh:400,compensableConsumptionKwh:380},sc(custom)).fioBMonthlyCost,(380-200)*0.2);
   const input=Simulator.validateSimulatorInput(validInput,config);
   const result=Simulator.simulate(input,config),plain=Simulator.simulate(input,Simulator.loadSimulatorConfig(priced));
   assert.equal(result.fioB.applied,true);
@@ -196,7 +217,7 @@ test('tipo de ligação informado muda a disponibilidade; "Não sei" usa bifási
 });
 
 test('Fio B padrão vem da REH ANEEL 3.602/2026 (Celesc) com o fator de tributos da tarifa',()=>{
-  const config=Simulator.loadSimulatorConfig({});
+  const full=Simulator.loadSimulatorConfig({}),config=sc(full);
   assert.equal(config.tusdB1PerMwh,414.04);assert.equal(config.tusdCompensatedRate,0.7595);assert.equal(config.tariffWithoutTaxesPerKwh,0.75975);
   assert.equal(config.fioBSource,'calculated');
   const withoutTaxes=414.04*(1-0.7595)/1000;
@@ -204,14 +225,89 @@ test('Fio B padrão vem da REH ANEEL 3.602/2026 (Celesc) com o fator de tributos
   closeTo(config.fioBPerKwh,withoutTaxes*1.15/0.75975,1e-12);
   closeTo(config.fioBPerKwh,0.1507,0.0001);
   assert.equal(config.fioBChargeRate,undefined,'sem percentual separado: a Tabela 4 já inclui a transição');
-  const y2026=Simulator.loadSimulatorConfig({SIMULADOR_TUSD_COMPENSADA_PCT:'80,76'});
+  const y2026=sc(Simulator.loadSimulatorConfig({SIMULADOR_CELESC_TUSD_COMPENSADA_PCT:'80,76'}));
   closeTo(y2026.fioBPerKwh,414.04*(1-0.8076)/1000*1.15/0.75975,1e-12);
-  const otherTariff=Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_KWH:'1.00'});
+  const otherTariff=sc(Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_KWH:'1.00'}));
   closeTo(otherTariff.fioBPerKwh,withoutTaxes*1/0.75975,1e-12);
-  assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0,15'}).fioBPerKwh,0.15);
+  assert.equal(sc(Simulator.loadSimulatorConfig({SIMULADOR_FIO_B_KWH:'0,15'})).fioBPerKwh,0.15);
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_TARIFA_SEM_TRIBUTOS_KWH:'0'}),/SEM_TRIBUTOS/);
-  const input=Simulator.validateSimulatorInput(validInput,config);
-  const result=Simulator.simulate(input,config);
+  const input=Simulator.validateSimulatorInput(validInput,full);
+  const result=Simulator.simulate(input,full);
   assert.equal(result.fioB.applied,true);
   closeTo(result.fioB.monthlyCost,result.fioB.injectedCompensatedKwh*config.fioBPerKwh);
+});
+
+const mgInput={...validInput,phone:'(35) 99999-2222',city:'Alfenas'};
+
+test('praça MG: cidades do Sul de Minas usam a Cemig, a irradiação de Alfenas e o WhatsApp da praça',()=>{
+  const config=Simulator.loadSimulatorConfig({...priced,SIMULADOR_FIO_B_KWH:'',SIMULADOR_WHATSAPP:'48991601152',SIMULADOR_MG_WHATSAPP:'35984092508'});
+  assert.equal(config.regions.SC.whatsappNumber,'5548991601152');
+  assert.equal(config.regions.MG.whatsappNumber,'5535984092508');
+  for(const city of ['Alfenas','Machado','Paraguaçu','Areado','Alterosa','Fama','Campos Gerais','Serrania','Divisa Nova','Poço Fundo','Três Pontas','Varginha','Campo do Meio','Carmo do Rio Claro']){
+    const input=Simulator.validateSimulatorInput({...mgInput,city},config);
+    assert.equal(input.region,'MG',city);assert.equal(input.state,'MG');assert.equal(input.distributor,'CEMIG');
+  }
+  const input=Simulator.validateSimulatorInput(mgInput,config);
+  closeTo(input.consumptionKwh,460/1.17);
+  const result=Simulator.simulate(input,config),flat=Simulator.resolveSimulationConfig(config,'MG','CEMIG');
+  assert.equal(result.distributorName,'Cemig');assert.equal(result.regionLabel,'Sul de Minas');assert.equal(result.tariffPerKwh,1.17);
+  closeTo(result.assumptions.hsp,average([5.18,5.61,5.09,5.19,4.82,4.67,4.98,5.70,5.38,5.33,4.94,5.13]));
+  const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:input.consumptionKwh,connectionType:'BIPHASIC',hsp:flat.hsp,monthlyHspProfile:flat.monthlyHspProfile,performanceRatio:0.74,modulePowerWp:550});
+  assert.equal(result.moduleCount,sizing.moduleCount);
+  closeTo(result.fioB.perKwh,593.08/1000*(1-0.6608)*1.17/0.90329,1e-12);
+  const message=Simulator.buildWhatsappMessage(input,result,'PS-1');
+  assert.match(message,/Cidade: Alfenas\/MG/);assert.match(message,/Região: Sul de Minas/);
+  assert.match(Simulator.buildLeadNotes(input,result),/Tarifa usada: R\$ 1,17\/kWh \(Cemig\)/);
+});
+
+test('Cemig: TUSD compensada vem da REH 3.589/2026 (Fio B ÷ TUSD × transição) e a Celesc confere com a Tabela 4',()=>{
+  const celescShare=132.790301229/414.04,cemigShare=268.192959076/593.08;
+  closeTo(1-0.60*celescShare,0.8076,0.00005);closeTo(1-0.75*celescShare,SIMULATOR_DISTRIBUTORS.CELESC.tusdCompensatedRate,0.00005);
+  closeTo(1-0.75*cemigShare,SIMULATOR_DISTRIBUTORS.CEMIG.tusdCompensatedRate,0.00005);
+  const cemig=SIMULATOR_DISTRIBUTORS.CEMIG;
+  closeTo(cemig.tariffWithoutTaxesPerKwh,(cemig.tusdB1PerMwh+cemig.teB1PerMwh)/1000,1e-9);
+  closeTo(cemig.tariffPerKwh,cemig.tariffWithoutTaxesPerKwh/(1-0.18)/(1-0.06),0.005);
+  const config=Simulator.loadSimulatorConfig({SIMULADOR_CEMIG_TUSD_COMPENSADA_PCT:'72,87',SIMULADOR_CEMIG_TARIFA_KWH:'1,20'});
+  assert.equal(config.distributors.CEMIG.tusdCompensatedRate,0.7287);assert.equal(config.distributors.CEMIG.tariffPerKwh,1.2);
+  assert.equal(config.distributors.CELESC.tusdCompensatedRate,0.7595,'Celesc não muda');
+});
+
+test('kit, imposto, HSP e lista de cidades podem ser trocados por praça',()=>{
+  const config=Simulator.loadSimulatorConfig({...priced,SIMULADOR_IMPOSTO_PCT:'8',SIMULADOR_MG_KIT_CUSTO_WP_MIN:'1,80',SIMULADOR_MG_KIT_CUSTO_WP_MAX:'3',SIMULADOR_MG_IMPOSTO_PCT:'6',SIMULADOR_SC_HSP:'4,2',SIMULADOR_MG_CIDADES:'Alfenas, Machado, Poços de Caldas=DMED'});
+  assert.equal(config.regions.SC.kitCostPerWpMin,2);assert.equal(config.regions.SC.taxOnPriceRate,0.08);assert.equal(config.regions.SC.hsp,4.2);
+  assert.equal(config.regions.MG.kitCostPerWpMin,1.8);assert.equal(config.regions.MG.kitCostPerWpMax,3);assert.equal(config.regions.MG.taxOnPriceRate,0.06);
+  assert.deepEqual(config.regions.MG.cities.map(city=>city.name),['Alfenas','Machado','Poços de Caldas']);
+  const pocos=Simulator.validateSimulatorInput({...mgInput,city:'Poços de Caldas'},config);
+  assert.equal(pocos.distributor,'DMED');
+  assert.throws(()=>Simulator.validateSimulatorInput({...mgInput,city:'Varginha'},config),/cidade/);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_MG_KIT_CUSTO_WP_MIN:'2'}),/SIMULADOR_MG_KIT_CUSTO_WP_MIN e SIMULADOR_MG_KIT_CUSTO_WP_MAX juntos/);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_MG_CIDADES:'Alfenas=LIGHT'}),/LIGHT não cadastrada/);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_MG_CIDADES:'Palhoça'}),/repetida/);
+});
+
+test('rota pública grava lead de MG com cidade, UF e praça e usa o WhatsApp da praça',async t=>{
+  const dir=path.join(__dirname,'tmp','simulator-mg-'+crypto.randomUUID());fs.mkdirSync(dir,{recursive:true});
+  const simulatorConfig=Simulator.loadSimulatorConfig({...priced,SIMULADOR_WHATSAPP:'48991601152',SIMULADOR_MG_WHATSAPP:'35984092508'});
+  const server=createServer({dataDir:dir,simulatorConfig});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const post=data=>fetch(base+'/api/public/simulador',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(async r=>({status:r.status,data:await r.json()}));
+  const mg=await post({...mgInput,region:'MG'});
+  assert.equal(mg.status,201);
+  assert.ok(mg.data.whatsappUrl.startsWith('https://wa.me/5535984092508?text='));
+  assert.equal(mg.data.simulation.distributorName,'Cemig');
+  const other=await post({...mgInput,city:'Outra',region:'MG',otherCity:'Lavras'});
+  assert.equal(other.status,201);
+  const scLead=await post(validInput);
+  assert.ok(scLead.data.whatsappUrl.startsWith('https://wa.me/5548991601152?text='));
+  const admin=(await fetch(base+'/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Admin',email:'admin@example.com',password:'admin-password-123'})})).headers.get('set-cookie').split(';')[0];
+  const leads=await fetch(base+'/api/admin/leads?pageSize=10',{headers:{cookie:admin}}).then(r=>r.json());
+  const byProtocol=protocol=>leads.items.find(item=>item.protocol===protocol);
+  const alfenas=byProtocol(mg.data.protocol),lavras=byProtocol(other.data.protocol);
+  assert.equal(alfenas.city,'Alfenas');assert.equal(alfenas.state,'MG');assert.equal(alfenas.region,'Sul de Minas');
+  assert.match(alfenas.notes,/Região: Sul de Minas/);assert.match(alfenas.notes,/Cemig/);
+  assert.equal(lavras.city,'Lavras');assert.equal(lavras.state,'MG');assert.equal(lavras.region,'Sul de Minas');
+  assert.equal(byProtocol(scLead.data.protocol).region,'Grande Florianópolis');
+  const search=await fetch(base+'/api/admin/leads?q=Sul%20de%20Minas',{headers:{cookie:admin}}).then(r=>r.json());
+  assert.equal(search.total,2);
 });

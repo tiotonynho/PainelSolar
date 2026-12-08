@@ -17,13 +17,15 @@ function createLeadService(db){
   addColumn('assigned_to','TEXT');
   addColumn('history',"TEXT NOT NULL DEFAULT '[]'");
   addColumn('updated_at','INTEGER');
+  // Praça de atendimento (ex.: "Sul de Minas"), preenchida pelo simulador.
+  addColumn('region','TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS leads_created ON leads(created_at)');
 
   const fail=(message,status=400)=>Object.assign(new Error(message),{status});
   const userName=id=>id?db.prepare('SELECT name FROM users WHERE id=?').get(id)?.name||null:null;
   const toLead=row=>({
     id:row.id,protocol:row.protocol,name:row.name,email:row.email,phone:row.phone||'',city:row.city,state:row.state||'',
-    company:row.company,service:row.service||'',notes:row.notes||'',source:row.source||'',status:row.status||'NEW',
+    region:row.region||'',company:row.company,service:row.service||'',notes:row.notes||'',source:row.source||'',status:row.status||'NEW',
     assignedTo:row.assigned_to||null,assignedName:userName(row.assigned_to),createdAt:row.created_at,updatedAt:row.updated_at||row.created_at
   });
   const canSee=(row,user)=>user.role==='admin'||!row.assigned_to||row.assigned_to===user.id;
@@ -34,7 +36,7 @@ function createLeadService(db){
   };
 
   function create(data,{ip=''}={}){
-    const name=String(data.name||'').trim(),email=String(data.email||'').trim().toLowerCase(),phone=String(data.phone||'').trim().slice(0,30),city=String(data.city||'').trim(),state=String(data.state||'').trim().toUpperCase(),company=String(data.company||'').trim().toLowerCase(),service=String(data.service||'').trim().slice(0,120),notes=String(data.notes||'').trim().slice(0,2000),source=String(data.source||'').trim().slice(0,120);
+    const name=String(data.name||'').trim(),email=String(data.email||'').trim().toLowerCase(),phone=String(data.phone||'').trim().slice(0,30),city=String(data.city||'').trim(),state=String(data.state||'').trim().toUpperCase(),company=String(data.company||'').trim().toLowerCase(),service=String(data.service||'').trim().slice(0,120),notes=String(data.notes||'').trim().slice(0,2000),source=String(data.source||'').trim().slice(0,120),region=String(data.region||'').trim().slice(0,60);
     if(!COMPANIES.includes(company))throw fail('Selecione uma empresa válida para o atendimento.');
     if(data.privacyAccepted!==undefined&&data.privacyAccepted!==true)throw fail('Confirme a finalidade do uso dos dados.');
     if(state&&state!=='OUTRO'&&!/^[A-Z]{2}$/.test(state))throw fail('Informe uma UF válida.');
@@ -43,7 +45,7 @@ function createLeadService(db){
     const reachableByPhone=!email&&phone.replace(/\D/g,'').length>=10;
     if(name.length<2||name.length>120||!(validEmail||reachableByPhone)||!city||city.length>120)throw fail('Informe nome, e-mail (ou WhatsApp) e cidade válidos.');
     const id=crypto.randomUUID(),protocol=(company==='gotex'?'GT':'PS')+'-'+new Date().getFullYear()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase(),now=Date.now();
-    db.prepare("INSERT INTO leads(id,name,email,phone,city,state,company,service,notes,source,protocol,created_at,ip,status,history,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'NEW','[]',?)").run(id,name,email,phone,city,state||null,company,service||null,notes||null,source,protocol,now,ip,now);
+    db.prepare("INSERT INTO leads(id,name,email,phone,city,state,region,company,service,notes,source,protocol,created_at,ip,status,history,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'NEW','[]',?)").run(id,name,email,phone,city,state||null,region||null,company,service||null,notes||null,source,protocol,now,ip,now);
     return {id,protocol};
   }
 
@@ -55,7 +57,7 @@ function createLeadService(db){
       else if(LEAD_STATUSES.includes(status)){where.push('status=?');params.push(status);}
     }
     if(company&&COMPANIES.includes(company)){where.push('company=?');params.push(company);}
-    if(q){const term='%'+String(q).trim().slice(0,120)+'%';where.push('(name LIKE ? OR email LIKE ? OR phone LIKE ? OR protocol LIKE ? OR city LIKE ?)');params.push(term,term,term,term,term);}
+    if(q){const term='%'+String(q).trim().slice(0,120)+'%';where.push('(name LIKE ? OR email LIKE ? OR phone LIKE ? OR protocol LIKE ? OR city LIKE ? OR region LIKE ?)');params.push(term,term,term,term,term,term);}
     const clause=where.length?' WHERE '+where.join(' AND '):'';
     const size=Math.min(50,Math.max(1,Number(pageSize)||10)),current=Math.max(1,Number(page)||1);
     const total=db.prepare('SELECT COUNT(*) AS total FROM leads'+clause).get(...params).total;
