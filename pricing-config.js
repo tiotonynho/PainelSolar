@@ -53,6 +53,10 @@ const SIMULATOR_DEFAULTS = Object.freeze({
   // Parcela da geração consumida no instante em que é gerada (não passa pela
   // rede e não paga Fio B). Padrão de 30% para residencial, configurável.
   simultaneityRate: 0.30,
+  // Iluminação pública (COSIP/CIP) estimada como % da conta e descontada antes de
+  // converter a conta em kWh. Nas faturas conferidas: 14,6% (Cemig, Alfenas),
+  // 15,8% (Celesc residencial) e 17,7% (Celesc rural). Padrão 15%, por praça.
+  publicLightingRate: 0.15,
   minConsumptionKwh: 80,
   maxConsumptionKwh: 20000
 });
@@ -64,7 +68,7 @@ const SIMULATOR_DEFAULTS = Object.freeze({
 // A transição é 60% em 2026 e 75% em 2027; usamos 2027, mais conservador. Na Celesc
 // a fórmula reproduz a Tabela 4 da REH 3.602/2026 (80,76% e 75,95%).
 // Tarifa com tributos (converte a conta em kWh e calcula a economia), "por dentro",
-// como na fatura: sem tributos ÷ (1 − PIS − COFINS) ÷ (1 − ICMS). tariffPerKwh null =
+// como na fatura: sem tributos ÷ (1 − PIS/COFINS) ÷ (1 − ICMS). tariffPerKwh null =
 // calcular; um número fixo substitui o cálculo. Não inclui bandeira tarifária nem
 // iluminação pública. Revisar a cada reajuste anual de cada distribuidora.
 const SIMULATOR_DISTRIBUTORS = Object.freeze({
@@ -78,12 +82,14 @@ const SIMULATOR_DISTRIBUTORS = Object.freeze({
     tariffWithoutTaxesPerKwh: 0.75975,
     // Tabela 4, 01/01/2027 a 21/06/2027 (80,76% até 31/12/2026). Fio B 132,79 R$/MWh.
     tusdCompensatedRate: 0.7595,
-    // ICMS residencial em SC: 17% (Lei 10.297/1996, art. 19, I); 12% só nos primeiros
-    // 150 kWh (art. 19, III, a), que o simulador não aplica (consumo mínimo típico maior).
-    // PIS 0,75% e COFINS 3,48%: fatura Celesc de dez/2026. Resultado: ≈ 0,9558 R$/kWh.
+    // ICMS residencial em SC (Lei 10.297/1996, art. 19): 12% nos primeiros 150 kWh
+    // (III, a) e 17% no restante (I). PIS/COFINS efetivo varia por mês: 0,64% e 2,47%
+    // nas faturas conferidas; padrão 2,5%, o maior visto. Resultado: 0,8855 (até
+    // 150 kWh) e 0,9388 R$/kWh (acima). Reproduz a fatura residencial com 0,64%.
     icmsRate: 0.17,
-    pisRate: 0.0075,
-    cofinsRate: 0.0348,
+    icmsReducedUpToKwh: 150,
+    icmsReducedRate: 0.12,
+    pisCofinsRate: 0.025,
     tariffPerKwh: null,
     fioBPerKwh: null
   }),
@@ -101,8 +107,7 @@ const SIMULATOR_DISTRIBUTORS = Object.freeze({
     // set/2026, que este cálculo reproduz (0,92214 com bandeira amarela → 1,17264).
     // Sem bandeira: 0,90329 ÷ 0,959 ÷ 0,82 ≈ 1,1487 R$/kWh.
     icmsRate: 0.18,
-    pisRate: 0.0073,
-    cofinsRate: 0.0337,
+    pisCofinsRate: 0.041,
     tariffPerKwh: null,
     fioBPerKwh: null
   }),
@@ -118,8 +123,7 @@ const SIMULATOR_DISTRIBUTORS = Object.freeze({
     tusdCompensatedRate: 0.6514,
     // Mesmos tributos da fatura Cemig (ICMS 18%, PIS/COFINS de MG estimados): ≈ 0,8951.
     icmsRate: 0.18,
-    pisRate: 0.0073,
-    cofinsRate: 0.0337,
+    pisCofinsRate: 0.041,
     tariffPerKwh: null,
     fioBPerKwh: null
   })

@@ -59,8 +59,31 @@ function calculateFioBPerKwh({tusdB1PerMwh,tusdCompensatedRate,tariffPerKwh,tari
 
 // Tarifa com tributos "por dentro", como nas faturas: PIS/COFINS e ICMS incidem
 // sobre o próprio preço. Ex.: Cemig set/2026, 0,92214 ÷ (1 − 0,041) ÷ (1 − 0,18) = 1,17264.
-function calculateTariffWithTaxes({tariffWithoutTaxesPerKwh,icmsRate,pisRate,cofinsRate}){
-  return tariffWithoutTaxesPerKwh/(1-pisRate-cofinsRate)/(1-icmsRate);
+function calculateTariffWithTaxes({tariffWithoutTaxesPerKwh,icmsRate,pisCofinsRate}){
+  return tariffWithoutTaxesPerKwh/(1-pisCofinsRate)/(1-icmsRate);
+}
+
+// Faixas de tarifa com tributos: [{upToKwh,tariffPerKwh}], a última sem limite
+// (upToKwh Infinity). Ex.: Celesc, ICMS 12% nos primeiros 150 kWh e 17% no resto.
+function energyCostForKwh(kwh,tiers){
+  let cost=0,start=0;
+  for(const tier of tiers){
+    const amount=Math.max(0,Math.min(kwh,tier.upToKwh)-start);
+    cost+=amount*tier.tariffPerKwh;start=tier.upToKwh;
+    if(kwh<=start)break;
+  }
+  return cost;
+}
+
+// Inverso de energyCostForKwh: quantos kWh custam esse valor de energia.
+function kwhForEnergyCost(cost,tiers){
+  let remaining=cost,start=0,kwh=0;
+  for(const tier of tiers){
+    const tierCost=(tier.upToKwh-start)*tier.tariffPerKwh;
+    if(remaining<=tierCost)return kwh+remaining/tier.tariffPerKwh;
+    remaining-=tierCost;kwh+=tier.upToKwh-start;start=tier.upToKwh;
+  }
+  return kwh;
 }
 
 function averageOf(values){return values.reduce((sum,value)=>sum+value,0)/values.length;}
@@ -80,8 +103,9 @@ function loadDistributor(env,id,defaults){
     id,...defaults,
     tariffPerKwh:envNumber(env,pick('TARIFA_KWH'),defaults.tariffPerKwh),
     icmsRate:envPercent(env,prefix+'ICMS_PCT',defaults.icmsRate),
-    pisRate:envPercent(env,prefix+'PIS_PCT',defaults.pisRate),
-    cofinsRate:envPercent(env,prefix+'COFINS_PCT',defaults.cofinsRate),
+    icmsReducedUpToKwh:envNumber(env,prefix+'ICMS_FAIXA_KWH',defaults.icmsReducedUpToKwh??0),
+    icmsReducedRate:envPercent(env,prefix+'ICMS_FAIXA_PCT',defaults.icmsReducedRate??null),
+    pisCofinsRate:envPercent(env,prefix+'PIS_COFINS_PCT',defaults.pisCofinsRate),
     tusdB1PerMwh:envNumber(env,pick('TUSD_B1_MWH'),defaults.tusdB1PerMwh),
     tusdCompensatedRate:envPercent(env,pick('TUSD_COMPENSADA_PCT'),defaults.tusdCompensatedRate),
     tariffWithoutTaxesPerKwh:envNumber(env,pick('TARIFA_SEM_TRIBUTOS_KWH'),defaults.tariffWithoutTaxesPerKwh),
@@ -89,10 +113,18 @@ function loadDistributor(env,id,defaults){
   };
   if(distributor.tariffPerKwh===null||distributor.tariffPerKwh===undefined){
     if(!(distributor.tariffWithoutTaxesPerKwh>0))throw new Error(`${pick('TARIFA_SEM_TRIBUTOS_KWH')} deve ser maior que zero.`);
-    if(!(distributor.icmsRate<1&&distributor.pisRate+distributor.cofinsRate<1))throw new Error(`Tributos de ${id} inválidos.`);
+    if(!(distributor.icmsRate<1&&distributor.pisCofinsRate<1))throw new Error(`Tributos de ${id} inválidos.`);
     distributor.tariffPerKwh=calculateTariffWithTaxes(distributor);
+    distributor.tariffTiers=[{upToKwh:Infinity,tariffPerKwh:distributor.tariffPerKwh}];
+    if(distributor.icmsReducedUpToKwh>0){
+      if(!(distributor.icmsReducedRate>=0&&distributor.icmsReducedRate<1))throw new Error(`Configure ${prefix}ICMS_FAIXA_PCT.`);
+      distributor.tariffTiers.unshift({upToKwh:distributor.icmsReducedUpToKwh,tariffPerKwh:calculateTariffWithTaxes({...distributor,icmsRate:distributor.icmsReducedRate})});
+    }
     distributor.tariffSource='calculated';
-  }else distributor.tariffSource='configured';
+  }else{
+    distributor.tariffTiers=[{upToKwh:Infinity,tariffPerKwh:distributor.tariffPerKwh}];
+    distributor.tariffSource='configured';
+  }
   if(!(distributor.tariffPerKwh>0))throw new Error(`${pick('TARIFA_KWH')} deve ser maior que zero.`);
   if(distributor.fioBPerKwh===null||distributor.fioBPerKwh===undefined){
     if(!(distributor.tariffWithoutTaxesPerKwh>0))throw new Error(`${pick('TARIFA_SEM_TRIBUTOS_KWH')} deve ser maior que zero.`);
@@ -150,10 +182,12 @@ function loadSimulatorConfig(env=process.env,overrides={}){
       kitCostPerWpMax:has('KIT_CUSTO_WP_MIN')||has('KIT_CUSTO_WP_MAX')?envNumber(env,prefix+'KIT_CUSTO_WP_MAX',null):globalKit.max,
       taxOnPriceRate:envPercent(env,prefix+'IMPOSTO_PCT',globalTax),
       // Iluminação pública (COSIP/CIP) em R$/mês, descontada da conta antes de converter em kWh.
-      publicLightingPerMonth:envNumber(env,prefix+'ILUMINACAO_PUBLICA',envNumber(env,'SIMULADOR_ILUMINACAO_PUBLICA',0)),
+      // Iluminação pública (COSIP/CIP) como % da conta, descontada antes de converter em kWh.
+      publicLightingRate:envPercent(env,prefix+'ILUMINACAO_PUBLICA_PCT',envPercent(env,'SIMULADOR_ILUMINACAO_PUBLICA_PCT',SIMULATOR_DEFAULTS.publicLightingRate)),
       whatsappNumber:normalizeWhatsappNumber(has('WHATSAPP')?env[prefix+'WHATSAPP']:globalWhatsapp),
       ...(regionOverrides?.[id]||{})
     };
+    if(!(region.publicLightingRate<1))throw new Error(`${prefix}ILUMINACAO_PUBLICA_PCT deve ser menor que 100.`);
     if(!(region.hsp>0))throw new Error(`${prefix}HSP deve ser maior que zero.`);
     if(!(region.taxOnPriceRate>=0&&region.taxOnPriceRate<1))throw new Error(`${has('IMPOSTO_PCT')?prefix+'IMPOSTO_PCT':'SIMULADOR_IMPOSTO_PCT'} deve ser menor que 100.`);
     const min=region.kitCostPerWpMin,max=region.kitCostPerWpMax,kitName=has('KIT_CUSTO_WP_MIN')||has('KIT_CUSTO_WP_MAX')?prefix+'KIT_CUSTO_WP':'SIMULADOR_KIT_CUSTO_WP';
@@ -181,11 +215,11 @@ function resolveSimulationConfig(config,regionId,distributorId){
     ...config,regions:undefined,distributors:undefined,regionOrder:undefined,
     regionId:region.id,regionLabel:region.label,state:region.state,
     distributorId:distributor.id,distributorName:distributor.name,tariffSource:distributor.source,
-    tariffPerKwh:distributor.tariffPerKwh,tusdB1PerMwh:distributor.tusdB1PerMwh,tusdCompensatedRate:distributor.tusdCompensatedRate,
+    tariffPerKwh:distributor.tariffPerKwh,tariffTiers:distributor.tariffTiers,tusdB1PerMwh:distributor.tusdB1PerMwh,tusdCompensatedRate:distributor.tusdCompensatedRate,
     tariffWithoutTaxesPerKwh:distributor.tariffWithoutTaxesPerKwh,fioBPerKwh:distributor.fioBPerKwh,fioBSource:distributor.fioBSource,
     hsp:region.hsp,monthlyHspProfile:region.monthlyHspProfile,hspSource:region.hspSource,
     kitCostPerWpMin:region.kitCostPerWpMin,kitCostPerWpMax:region.kitCostPerWpMax,taxOnPriceRate:region.taxOnPriceRate,whatsappNumber:region.whatsappNumber,
-    publicLightingPerMonth:region.publicLightingPerMonth
+    publicLightingRate:region.publicLightingRate
   };
 }
 
@@ -243,8 +277,8 @@ function validateSimulatorInput(data,config){
   }else if(bill!==null){
     if(!finite(bill)||bill<=0)throw fail('Informe o valor da conta apenas com números.');
     // A conta inclui a iluminação pública, que não é energia: desconta a estimativa da praça.
-    publicLightingDeducted=Math.min(effective.publicLightingPerMonth||0,bill);
-    billAmount=bill;consumptionKwh=(bill-publicLightingDeducted)/effective.tariffPerKwh;inputMode='bill';
+    publicLightingDeducted=bill*(effective.publicLightingRate||0);
+    billAmount=bill;consumptionKwh=kwhForEnergyCost(bill-publicLightingDeducted,effective.tariffTiers||[{upToKwh:Infinity,tariffPerKwh:effective.tariffPerKwh}]);inputMode='bill';
   }else throw fail('Informe o valor médio da conta de luz ou o consumo médio em kWh.');
   if(consumptionKwh<config.minConsumptionKwh)throw fail(`Para simular, o consumo precisa ser de pelo menos ${config.minConsumptionKwh} kWh por mês. Fale com a equipe para casos menores.`);
   if(consumptionKwh>config.maxConsumptionKwh)throw fail('Consumo acima do limite do simulador. Fale com a equipe para um estudo personalizado.');
@@ -267,13 +301,17 @@ function priceForKitCost(kitCostCents,config){
 // Economia mensal com o Fio B (Lei 14.300): a parcela simultânea da geração abate o
 // consumo direto e não paga Fio B; a energia injetada e compensada paga
 // fioBPerKwh por kWh (valor já com a transição da lei e com tributos).
-function calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh},config){
+// Com consumptionKwh e faixas de tarifa, a economia é a diferença do custo da energia
+// antes e depois da compensação (os kWh compensados saem da faixa mais cara).
+function calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh,consumptionKwh},config){
   const compensatedKwh=Math.min(monthlyGenerationKwh,compensableConsumptionKwh);
   const selfConsumedKwh=Math.min(monthlyGenerationKwh*config.simultaneityRate,compensatedKwh);
   const injectedCompensatedKwh=compensatedKwh-selfConsumedKwh;
   const fioBApplied=config.fioBPerKwh>0;
   const fioBMonthlyCost=fioBApplied?injectedCompensatedKwh*config.fioBPerKwh:0;
-  const grossMonthlySavings=compensatedKwh*config.tariffPerKwh;
+  const grossMonthlySavings=consumptionKwh!==undefined&&config.tariffTiers
+    ?energyCostForKwh(consumptionKwh,config.tariffTiers)-energyCostForKwh(consumptionKwh-compensatedKwh,config.tariffTiers)
+    :compensatedKwh*config.tariffPerKwh;
   return {compensatedKwh,selfConsumedKwh,injectedCompensatedKwh,fioBApplied,fioBMonthlyCost,grossMonthlySavings,monthlySavings:grossMonthlySavings-fioBMonthlyCost};
 }
 
@@ -290,7 +328,7 @@ function simulate(input,fullConfig){
     modulePowerWp:config.modulePowerWp
   });
   const monthlyGenerationKwh=sizing.estimatedMonthlyGenerationKwh;
-  const savings=calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh:sizing.compensableConsumptionKwh},config);
+  const savings=calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh:sizing.compensableConsumptionKwh,consumptionKwh:input.consumptionKwh},config);
   const monthlySavings=savings.monthlySavings;
   const annualSavings=monthlySavings*12;
   let priceRange=null,paybackYears=null;
@@ -403,4 +441,4 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
   return {submit,publicConfig,config};
 }
 
-module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,calculateTariffWithTaxes,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
+module.exports={ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,calculateTariffWithTaxes,energyCostForKwh,kwhForEnergyCost,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
