@@ -177,7 +177,8 @@ const SIMULATOR_REGIONS = Object.freeze({
       whatsappName: 'Pórtico Solar, unidade SC (GoTex IT)'
     }),
     // Gasolina comum, preço médio de revenda em SC: ANP, Levantamento de Preços de
-    // Combustíveis, semana de 29/11 a 05/12/2026 (154 postos). Revisar com frequência.
+    // Combustíveis, semana de 29/11 a 05/12/2026 (154 postos), conferido na planilha
+    // oficial resumo_semanal_lpc_2026_11_29-2026_12_05.xlsx (aba ESTADOS). Revisar com frequência.
     fuel: Object.freeze({gasolinePricePerLiter: 6.31, date: '29/11 a 05/12/2026', source: 'ANP, Levantamento de Preços de Combustíveis, média de SC'}),
     monthlyHspProfile: Object.freeze([5.44, 5.32, 4.95, 4.34, 3.84, 3.37, 3.45, 4.06, 3.82, 4.34, 5.20, 5.49]),
     cities: Object.freeze([

@@ -443,6 +443,9 @@ test('carro elétrico: padrões documentados (16 kWh/100 km, 10% de perdas, 11 k
   assert.deepEqual(custom.regions.SC.fuel,{gasolinePricePerLiter:6.59,date:'semana de 06/12/2026',source:'valor configurado'});
   assert.equal(custom.regions.MG.fuel.gasolinePricePerLiter,6.37,'preço por praça não muda a outra');
   assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_GASOLINA_LITRO:'6'}).regions.MG.fuel.gasolinePricePerLiter,6,'valor geral vale para as duas');
+  // Preço igual ao padrão (como no producao.env.example) mantém a fonte ANP; FONTE substitui.
+  assert.match(Simulator.loadSimulatorConfig({SIMULADOR_SC_GASOLINA_LITRO:'6.31',SIMULADOR_SC_GASOLINA_DATA:'29/11 a 05/12/2026'}).regions.SC.fuel.source,/^ANP/);
+  assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_MG_GASOLINA_LITRO:'6.49',SIMULADOR_MG_GASOLINA_FONTE:'ANP, média de MG'}).regions.MG.fuel.source,'ANP, média de MG');
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_VE_CONSUMO_KWH_100KM:'90'}),/CONSUMO_KWH_100KM/);
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_VE_KM_POR_LITRO:'0'}),/KM_POR_LITRO/);
   assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_MG_GASOLINA_LITRO:'0'}),/GASOLINA_LITRO/);

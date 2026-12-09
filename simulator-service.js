@@ -213,16 +213,19 @@ function loadEvConfig(env,overrides={}){
 }
 
 // Gasolina por praça: SIMULADOR_<PRAÇA>_GASOLINA_LITRO (ou SIMULADOR_GASOLINA_LITRO, geral)
-// e a data do levantamento em SIMULADOR_<PRAÇA>_GASOLINA_DATA. Trocar o preço sem informar
-// a data deixa a fonte como "valor configurado", sem data.
+// e a data do levantamento em SIMULADOR_<PRAÇA>_GASOLINA_DATA, com a fonte em
+// SIMULADOR_<PRAÇA>_GASOLINA_FONTE (ex.: "ANP, média de SC"). Um preço igual ao padrão mantém
+// a fonte do padrão; outro preço sem fonte aparece como "valor configurado".
 function loadFuel(env,regionId,defaults){
-  const regional=`SIMULADOR_${regionId}_GASOLINA_LITRO`,text=name=>String(env[name]??'').trim();
+  const text=name=>String(env[name]??'').trim(),pick=suffix=>text(`SIMULADOR_${regionId}_GASOLINA_${suffix}`)||text(`SIMULADOR_GASOLINA_${suffix}`);
+  const regional=`SIMULADOR_${regionId}_GASOLINA_LITRO`;
   const name=text(regional)?regional:text('SIMULADOR_GASOLINA_LITRO')?'SIMULADOR_GASOLINA_LITRO':null;
-  const date=text(`SIMULADOR_${regionId}_GASOLINA_DATA`)||text('SIMULADOR_GASOLINA_DATA');
-  if(!name)return {...defaults,date:date||defaults.date};
+  const date=pick('DATA'),source=pick('FONTE');
+  if(!name)return {...defaults,date:date||defaults.date,source:source||defaults.source};
   const price=envNumber(env,name,null);
   if(!(price>0))throw new Error(`${name} deve ser maior que zero.`);
-  return {gasolinePricePerLiter:price,date,source:'valor configurado'};
+  const same=price===defaults.gasolinePricePerLiter;
+  return {gasolinePricePerLiter:price,date:date||(same?defaults.date:''),source:source||(same?defaults.source:'valor configurado')};
 }
 
 // Lê a configuração do simulador: padrões de pricing-config sobrescritos pelo

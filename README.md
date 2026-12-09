@@ -67,7 +67,7 @@ O sistema e a economia principais (métricas do topo, payback) passam a ser os d
 | Gasolina comum, SC | R$ 6,31/L | ANP, [Levantamento de Preços de Combustíveis](https://www.gov.br/anp/pt-br/assuntos/precos-e-defesa-da-concorrencia/precos/levantamento-de-precos-de-combustiveis-ultimas-semanas-pesquisadas), média de SC, semana de 29/11 a 05/12/2026 (154 postos); `SIMULADOR_SC_GASOLINA_LITRO` e `SIMULADOR_SC_GASOLINA_DATA` |
 | Gasolina comum, MG | R$ 6,37/L | ANP, mesma pesquisa, média de MG (475 postos); `SIMULADOR_MG_GASOLINA_LITRO` e `SIMULADOR_MG_GASOLINA_DATA` |
 
-Os preços da ANP foram tirados de agregadores que reproduzem a pesquisa semanal (o portal da ANP não pôde ser lido automaticamente): **confira no portal da ANP** e atualize com frequência. Ao trocar o preço, informe a data; sem ela a página mostra "valor configurado". `SIMULADOR_GASOLINA_LITRO` (e `SIMULADOR_GASOLINA_DATA`) vale para as duas praças. Limites: 1 a 3 veículos, até 10.000 km/mês cada, e o consumo total (casa + carros) segue o limite de 20.000 kWh/mês.
+Os preços foram conferidos em 09/12/2026 na planilha oficial da ANP `resumo_semanal_lpc_2026_11_29-2026_12_05.xlsx`, aba ESTADOS, produto GASOLINA COMUM, preço médio de revenda (link "Levantamento de Preços de Combustíveis – últimas semanas pesquisadas" no portal da ANP). A ANP publica uma nova semana toda semana: atualize com frequência. Ao trocar o preço, informe a data (`_GASOLINA_DATA`) e a fonte (`_GASOLINA_FONTE`, por exemplo "ANP, média de SC"). Um preço igual ao padrão mantém a fonte ANP; outro preço sem fonte aparece como "valor configurado". `SIMULADOR_GASOLINA_LITRO` (e `_DATA`, `_FONTE` sem praça) vale para as duas praças. Limites: 1 a 3 veículos, até 10.000 km/mês cada, e o consumo total (casa + carros) segue o limite de 20.000 kWh/mês.
 
 **Leads.** O lead grava a quantidade de veículos (`ev_count`) e a soma dos km/mês (`ev_km_month`); o serviço fica "Simulador solar + carro elétrico" e as notas trazem o detalhe (km de cada carro, kWh/mês, sistema só da casa e gasolina evitada). No painel, **Leads** mostra a etiqueta "⚡ Carro elétrico" na lista, o campo "Carro elétrico" no detalhe e um filtro "Incluiu carro elétrico" (`GET /api/admin/leads?ev=1`). É um bom sinal de interesse.
 
@@ -215,7 +215,7 @@ Gerais:
 - `SIMULADOR_SIMULTANEIDADE_PCT` — parte da geração consumida na hora, que não paga Fio B (padrão 30, residencial).
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
 - `SIMULADOR_VE_KM_MES`, `SIMULADOR_VE_CONSUMO_KWH_100KM`, `SIMULADOR_VE_PERDAS_RECARGA_PCT`, `SIMULADOR_VE_KM_POR_LITRO` — carro elétrico (padrões 1.000, 16, 10 e 11; veja "Carro elétrico").
-- `SIMULADOR_GASOLINA_LITRO`, `SIMULADOR_GASOLINA_DATA` (ou com `SC_`/`MG_`, por praça) — preço da gasolina comum e data do levantamento da ANP.
+- `SIMULADOR_GASOLINA_LITRO`, `SIMULADOR_GASOLINA_DATA`, `SIMULADOR_GASOLINA_FONTE` (ou com `SC_`/`MG_`, por praça) — preço da gasolina comum, data e fonte do levantamento (ANP).
 
 O servidor não lê `.env` sozinho. Copie `.env.example` para `.env`, preencha e rode:
 
