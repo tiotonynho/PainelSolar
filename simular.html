@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Simule em 1 minuto quanto você pode economizar com energia solar na Grande Florianópolis (SC) e no Sul de Minas (MG). Pórtico Solar Energy.">
+<meta name="theme-color" content="#082f25">
+<title>Simulador solar | Pórtico Solar Energy</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="brand.css">
+<link rel="stylesheet" href="simulador.css">
+</head>
+<body class="portico-page sim-page" data-company="portico">
+<header class="sim-header portico-theme">
+  <img class="sim-logo" src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy">
+  <span class="eyebrow">SIMULADOR SOLAR · SC E SUL DE MINAS</span>
+  <h1>Quanto você pode <em>economizar</em> com energia solar?</h1>
+  <p>Responda em 1 minuto e veja na hora uma estimativa do seu sistema. Atendemos a Grande Florianópolis (SC) e Alfenas e região, no Sul de Minas (MG).</p>
+</header>
+<main class="sim-main">
+  <form class="sim-card" id="simForm" novalidate>
+    <fieldset>
+      <legend><b>1</b> Seus dados</legend>
+      <label>Nome<input name="name" autocomplete="name" required maxlength="120" placeholder="Como podemos chamar você?"></label>
+      <label>WhatsApp com DDD<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="(48) 99999-9999"></label>
+      <label>Região
+        <select name="region" required>
+          <option value="">Selecione</option>
+          <option value="SC">Grande Florianópolis (SC)</option>
+          <option value="MG">Sul de Minas (MG)</option>
+        </select>
+      </label>
+      <label>Cidade da instalação
+        <select name="city" required disabled>
+          <option value="">Escolha a região primeiro</option>
+        </select>
+      </label>
+      <label class="sim-hidden" id="otherCityField">Qual cidade?<input name="otherCity" maxlength="120" placeholder="Nome da cidade"><small>Vamos verificar se conseguimos atender a sua região.</small></label>
+    </fieldset>
+    <fieldset>
+      <legend><b>2</b> Seu consumo</legend>
+      <div class="sim-toggle" role="radiogroup" aria-label="Como prefere informar">
+        <label><input type="radio" name="inputMode" value="bill" checked><span>Valor da conta (R$)</span></label>
+        <label><input type="radio" name="inputMode" value="kwh"><span>Consumo (kWh)</span></label>
+      </div>
+      <label id="billField">Valor médio da conta de luz (R$)<input name="billAmount" inputmode="decimal" placeholder="Ex.: 450"><small>Use a média dos últimos meses.</small></label>
+      <label id="kwhField" class="sim-hidden">Consumo médio mensal (kWh)<input name="consumptionKwh" inputmode="numeric" placeholder="Ex.: 400"><small>Aparece na sua fatura como “consumo” ou “kWh”.</small></label>
+      <div class="sim-ev" id="simEv">
+        <label class="sim-check"><input type="checkbox" name="includeEv" aria-controls="evFields"> <span>Quero incluir carro elétrico (atual ou futuro) <small>(opcional)</small></span></label>
+        <div class="sim-ev-fields sim-hidden" id="evFields">
+          <p class="sim-ev-help">Somamos a energia para carregar o carro em casa ao seu consumo e mostramos o sistema com e sem o carro.</p>
+          <label>Quantos carros elétricos?
+            <select name="evCount"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select>
+          </label>
+          <div class="sim-ev-km" id="evKmList"></div>
+          <details class="sim-ev-advanced">
+            <summary>Avançado: consumo do carro</summary>
+            <label>Consumo do carro (kWh/100 km)<input name="evKwhPer100Km" inputmode="decimal" placeholder="16"><small>Deixe vazio para usar 16 kWh/100 km. Carros elétricos compactos e médios gastam de 13 a 20 kWh/100 km (veja a etiqueta PBEV/Inmetro do modelo). Já consideramos 10% de perdas na recarga.</small></label>
+          </details>
+        </div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend><b>3</b> Seu imóvel</legend>
+      <label>Tipo de telhado
+        <select name="roofType" required>
+          <option value="">Selecione</option>
+          <option value="TILE">Telha cerâmica ou de concreto</option>
+          <option value="FIBROCEMENT">Fibrocimento</option>
+          <option value="METAL">Telha metálica</option>
+          <option value="FLAT">Laje</option>
+          <option value="OTHER">Outro</option>
+          <option value="NOT_SURE">Não sei</option>
+        </select>
+      </label>
+      <label>Tipo de ligação
+        <select name="connectionType">
+          <option value="BIPHASIC" selected>Bifásica</option>
+          <option value="MONOPHASIC">Monofásica</option>
+          <option value="TRIPHASIC">Trifásica</option>
+          <option value="NOT_SURE">Não sei</option>
+        </select>
+        <small>Veja na sua conta de luz. Se não souber, deixe bifásica.</small>
+      </label>
+      <label class="sim-check"><input type="checkbox" name="wantsBattery"> <span>Tenho interesse em bateria / antiapagão <small>(opcional)</small></span></label>
+    </fieldset>
+    <div class="sim-hp" aria-hidden="true"><label>Não preencha<input name="website" tabindex="-1" autocomplete="off"></label></div>
+    <div class="sim-privacy">
+      <label class="sim-check"><input type="checkbox" name="privacyAccepted" required> <span>Concordo que a <span id="simController">empresa que atende a minha região (identificada no rodapé)</span> use meu nome, WhatsApp, cidade e dados de consumo para calcular esta simulação e entrar em contato sobre o orçamento. Não vendemos nem compartilhamos seus dados. Posso pedir a exclusão a qualquer momento. <a href="/privacidade" target="_blank" rel="noopener">Política de privacidade</a>.</span></label>
+    </div>
+    <button class="brand-button sim-submit" type="submit">Ver minha simulação <span>→</span></button>
+    <p class="form-status" id="simStatus" role="status" aria-live="polite"></p>
+  </form>
+
+  <section class="sim-card sim-result sim-hidden" id="simResult" aria-live="polite" tabindex="-1">
+    <span class="section-label">SUA SIMULAÇÃO</span>
+    <h2>Seu sistema solar <em>estimado</em></h2>
+    <div class="sim-metrics">
+      <div><small>Potência</small><strong data-out="kwp"></strong></div>
+      <div><small>Módulos</small><strong data-out="modules"></strong></div>
+      <div><small>Geração mensal</small><strong data-out="generation"></strong></div>
+      <div><small>Economia mensal</small><strong data-out="monthlySavings"></strong></div>
+      <div><small>Economia anual</small><strong data-out="annualSavings"></strong></div>
+      <div><small>Retorno simples</small><strong data-out="payback"></strong></div>
+    </div>
+    <p class="sim-company" id="simCompany"></p>
+    <div class="sim-price">
+      <small>Faixa de investimento estimada</small>
+      <strong data-out="price"></strong>
+    </div>
+    <section class="sim-ev-result sim-hidden" id="simEvResult" aria-label="Comparação com carro elétrico">
+      <h3>Com o carro elétrico</h3>
+      <p class="sim-ev-summary" data-out="evSummary"></p>
+      <div class="sim-compare">
+        <div><small>Só a casa</small><strong data-out="homeKwp"></strong><span data-out="homeModules"></span><span data-out="homePrice"></span></div>
+        <div class="is-ev"><small>Casa + carro</small><strong data-out="evKwp"></strong><span data-out="evModules"></span><span data-out="evPrice"></span></div>
+      </div>
+      <div class="sim-fuel">
+        <div><small>Gasolina que deixa de comprar</small><strong data-out="fuelCost"></strong><span data-out="fuelDetail"></span></div>
+        <div><small>Recarga com energia solar</small><strong data-out="solarCost"></strong><span data-out="gridCost"></span></div>
+        <div class="is-ev"><small>Economia com combustível</small><strong data-out="fuelSavings"></strong><span data-out="fuelPayback"></span></div>
+      </div>
+      <p class="sim-ev-note" data-out="evNote"></p>
+    </section>
+    <p class="sim-battery sim-hidden" id="simBatteryNote">Bateria / antiapagão: o armazenamento é dimensionado conforme as cargas que você quer manter ligadas e é orçado à parte na visita técnica. Ele não está incluído nos valores acima.</p>
+    <p class="sim-disclaimer"><b>Importante:</b> esta é uma estimativa, não um orçamento. Os valores consideram premissas médias da região e <span data-out="tariff"></span>. <span data-out="fioB"></span> O orçamento final depende de visita técnica gratuita, que confere telhado, sombreamento, padrão de entrada e equipamentos disponíveis.</p>
+    <a class="brand-button sim-whatsapp sim-hidden" id="simWhatsapp" href="#" target="_blank" rel="noopener">Quero meu orçamento exato no WhatsApp <span>↗</span></a>
+    <p class="sim-protocol" id="simProtocol"></p>
+    <button class="sim-again" type="button" id="simAgain">Fazer nova simulação</button>
+  </section>
+</main>
+<footer class="brand-footer sim-footer"><img src="assets/portico-logo-horizontal-white-transparent.png" alt="Pórtico Solar Energy" width="140"><span class="sim-footer-company" id="simFooterCompany"><!--SIMULADOR_EMPRESAS--></span><a href="/privacidade">Privacidade</a></footer>
+<script src="simulador.js"></script>
+</body>
+</html>

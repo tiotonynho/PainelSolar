@@ -13,15 +13,24 @@ const {priceProposal}=require('./proposal-pricing-service');
 const {normalizeProcurementResult,PRICING_SOURCES,SELECTION_MODES}=require('./procurement-pricing-bridge');
 const {createDiagnosticService}=require('./diagnostic-service');
 const {createLeadService}=require('./leads-service');
+const {createSimulatorService,loadSimulatorConfig,createRateLimiter}=require('./simulator-service');
+const {createProxyTrust,isHttpsRequest,applySecurityHeaders,parsePublicFeatures,fileAllowed}=require('./http-security');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const textValue=value=>typeof value==='string'&&value.trim();
-function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch}={}){
+function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch,simulatorConfig,trustProxy=process.env.TRUST_PROXY,publicFeatures=process.env.PUBLIC_FEATURES}={}){
+  const proxy=createProxyTrust(trustProxy);
+  const features=parsePublicFeatures(publicFeatures);
+  const clientIp=req=>proxy.clientIp(req);
+  const isHttps=req=>isHttpsRequest(req,{publicUrl,proxy});
+  const notFound=()=>Object.assign(new Error('Não encontrado.'),{status:404});
+  const throttlePublicLead=createRateLimiter({limit:10,windowMs:15*60*1000});
   const db=openDatabase(dataDir);
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, token TEXT UNIQUE, body TEXT NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS solar_hsp_cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL)');
   if(!db.prepare('PRAGMA table_info(records)').all().some(column=>column.name==='owner_id'))db.exec('ALTER TABLE records ADD COLUMN owner_id TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS records_owner ON records(owner_id)');
   const leadService=createLeadService(db);
+  const simulatorService=createSimulatorService({leadService,config:simulatorConfig||loadSimulatorConfig()});
   const read=id=>{const row=db.prepare('SELECT body FROM records WHERE id=?').get(id);return row?JSON.parse(row.body):null;};
   const save=r=>db.prepare('UPDATE records SET body=? WHERE id=?').run(JSON.stringify(r),r.id);
   const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -100,7 +109,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
     let text='';for await(const chunk of req){text+=chunk;if(Buffer.byteLength(text)>maxBytes)throw fail('Conteúdo muito grande.',413);}
     try{return JSON.parse(text||'{}');}catch{throw fail('JSON inválido.');}
   }
-  const auth=createAuth(db,{publicUrl,body});
+  const auth=createAuth(db,{publicUrl,body,clientIp,isHttps,viaProxy:proxy.viaProxy});
   const catalogService=createCatalogService(db);
   const kitService=createKitService(db);
   const pricingLogger={
@@ -116,7 +125,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
   const diagnosticService=createDiagnosticService(db,{dataDir,solarHsp,kitService,catalogService,commercialConfigService});
   const publicDiagnosticAttempts=new Map();
   const throttlePublicDiagnostic=req=>{
-    const key=req.socket.remoteAddress||'unknown',now=Date.now(),current=publicDiagnosticAttempts.get(key);
+    const key=clientIp(req),now=Date.now(),current=publicDiagnosticAttempts.get(key);
     if(!current||current.until<=now){publicDiagnosticAttempts.set(key,{count:1,until:now+600000});return;}
     if(current.count>=10)throw fail('Muitas solicitações. Aguarde alguns minutos e tente novamente.',429);
     current.count++;
@@ -144,7 +153,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
   };
   const server=http.createServer(async(req,res)=>{
     const reply=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
-    res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Cache-Control','no-store');applySecurityHeaders(res,{https:isHttps(req)});
     try{
       const url=new URL(req.url,'http://localhost'),route=url.pathname;
       if(req.method!=='GET'&&req.headers.origin){
@@ -153,19 +162,30 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
       }
       if(await auth.handle(req,res,route,reply))return;
       if(route==='/api/leads'&&req.method==='POST'){
-        const {protocol}=leadService.create(await body(req,20000),{ip:req.socket.remoteAddress||''});
+        if(!features.has('portal')&&!features.has('diagnostico'))throw notFound();
+        throttlePublicLead(clientIp(req));
+        const {protocol}=leadService.create(await body(req,20000),{ip:clientIp(req)});
         return reply(201,{ok:true,protocol});
       }
+      if(route==='/api/public/simulador/config'&&req.method==='GET'){
+        return reply(200,simulatorService.publicConfig());
+      }
+      if(route==='/api/public/simulador'&&req.method==='POST'){
+        const data=await body(req,10000);
+        return reply(201,simulatorService.submit(data,{ip:clientIp(req)}));
+      }
+      if(route.startsWith('/api/public/diagnostics')&&!features.has('diagnostico'))throw notFound();
       if(route==='/api/public/diagnostics/config'&&req.method==='GET'){
         return reply(200,diagnosticService.publicCampaignConfig());
       }
       if(route==='/api/public/diagnostics'&&req.method==='POST'){
         throttlePublicDiagnostic(req);
         const data=await body(req,6*1024*1024);
-        const result=diagnosticService.create(data,{ip:req.socket.remoteAddress,attachment:data.attachment});
+        const result=diagnosticService.create(data,{ip:clientIp(req),attachment:data.attachment});
         return reply(result.duplicate?200:201,{protocol:result.record.protocol,status:result.record.status,receivedAt:result.record.receivedAt,duplicate:result.duplicate});
       }
       if(route.startsWith('/api/public/')){
+        if(!features.has('cliente'))throw notFound();
         const [,token,action]=route.match(/^\/api\/public\/([A-Za-z0-9_-]{43})(?:\/(accept|sign))?$/)||[];
         if(!token)throw fail('Link inválido.',404);
         const row=db.prepare('SELECT body,owner_id FROM records WHERE token=?').get(hash(token));
@@ -192,7 +212,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
           if(r.proposal.document&&r.proposal.document.replace(/\D/g,'')!==data.document.replace(/\D/g,''))throw fail('O documento deve corresponder ao contratante da proposta.');
           const accepted=Core.accept(r.proposal,{name:data.name,document:data.document,email:data.email,date:now,channel:'Link da proposta',evidence:'Aceite eletrônico pelo link individual',confirmed:true,proposalId:r.id,pricingMode:r.proposal.pricingMode||'LEGACY',commercialConfigVersion:r.proposal.commercialConfigVersion??null,customerPrice:r.proposal.customerPrice??r.proposal.investment},r.id);
           Object.assign(r,accepted);
-          r.audit=[...(r.audit||[]),{event:'proposal.accepted',date:now,ip:req.socket.remoteAddress,agent:req.headers['user-agent']||'',proposalHash:hash(JSON.stringify(r.proposal)),pricingMode:r.proposal.pricingMode||'LEGACY',commercialConfigVersion:r.proposal.commercialConfigVersion??null,customerPrice:r.proposal.customerPrice??r.proposal.investment}];
+          r.audit=[...(r.audit||[]),{event:'proposal.accepted',date:now,ip:clientIp(req),agent:req.headers['user-agent']||'',proposalHash:hash(JSON.stringify(r.proposal)),pricingMode:r.proposal.pricingMode||'LEGACY',commercialConfigVersion:r.proposal.commercialConfigVersion??null,customerPrice:r.proposal.customerPrice??r.proposal.investment}];
           save(r);return reply(200,{ok:true});
         }
         if(action==='sign'){
@@ -200,7 +220,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
           if(data.hash!==r.contract.hash)throw fail('O contrato mudou. Recarregue e revise a nova versão.',409);
           if(data.document.replace(/\D/g,'')!==r.acceptance.document.replace(/\D/g,''))throw fail('Informe o documento usado no aceite da proposta.');
           r.signature={name:data.name,document:data.document,email:data.email,date:now,hash:r.contract.hash,method:'Assinatura eletrônica simples por link; identidade autodeclarada'};
-          r.audit.push({event:'contract.signed',date:now,ip:req.socket.remoteAddress,agent:req.headers['user-agent']||'',hash:r.contract.hash});
+          r.audit.push({event:'contract.signed',date:now,ip:clientIp(req),agent:req.headers['user-agent']||'',hash:r.contract.hash});
           r.status='signed';save(r);return reply(200,{ok:true});
         }
         throw fail('Operação inválida.',404);
@@ -209,7 +229,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
         const user=auth.requireUser(req);
         const requireAdmin=()=>{if(user.role!=='admin')throw fail('Acesso exclusivo do administrador.',403);};
         if(route==='/api/admin/leads'&&req.method==='GET'){
-          return reply(200,leadService.list(user,{status:url.searchParams.get('status'),company:url.searchParams.get('company'),q:url.searchParams.get('q'),page:url.searchParams.get('page'),pageSize:url.searchParams.get('pageSize')}));
+          return reply(200,leadService.list(user,{status:url.searchParams.get('status'),company:url.searchParams.get('company'),q:url.searchParams.get('q'),electricVehicle:url.searchParams.get('ev'),page:url.searchParams.get('page'),pageSize:url.searchParams.get('pageSize')}));
         }
         const leadMatch=route.match(/^\/api\/admin\/leads\/([A-Za-z0-9-]+)$/);
         if(leadMatch&&req.method==='GET')return reply(200,leadService.get(leadMatch[1],user));
@@ -457,11 +477,21 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
         }
         throw fail('Rota não encontrada.',404);
       }
-      const files=['index.html','app.js','styles.css','theme-portico.css','contracts.css','contracts.js','contract-template.js','contract-core.js','api-client.js','auth-ui.js','auth.css','diagnostics.css','commercial-config-ui.js','supplier-import-ui.js','diagnostic-admin.js','leads-admin.js','cliente.html','cliente.js','cliente.css','localities.js','solar-sizing-engine.js','money.js','pricing-config.js','pricing-engine.js','portico-diagnostico.html','portico-diagnostico.css','portico-diagnostico.js','landing.html','landing.css','landing.js','portico-solar.html','gotex.html','brand.css','brand.js','privacidade.html','gotex-diagnostico.html','gotex-diagnostico.css','gotex-diagnostico.js'];
+      const files=['index.html','app.js','styles.css','theme-portico.css','contracts.css','contracts.js','contract-template.js','contract-core.js','api-client.js','auth-ui.js','auth.css','diagnostics.css','commercial-config-ui.js','supplier-import-ui.js','diagnostic-admin.js','leads-admin.js','cliente.html','cliente.js','cliente.css','localities.js','solar-sizing-engine.js','money.js','pricing-config.js','pricing-engine.js','portico-diagnostico.html','portico-diagnostico.css','portico-diagnostico.js','landing.html','landing.css','landing.js','portico-solar.html','gotex.html','brand.css','brand.js','privacidade.html','gotex-diagnostico.html','gotex-diagnostico.css','gotex-diagnostico.js','simular.html','simulador.css','simulador.js'];
       const assets=['assets/portico-logo-horizontal-color.png','assets/portico-logo-horizontal-white.png','assets/portico-logo-horizontal-white-transparent.png','assets/portico-logo-vertical-color.png','assets/portico-logo-vertical-white.png','assets/portico-logo-vertical-white-transparent.png'];
-      const file=route==='/'?'landing.html':route==='/app'?'index.html':route==='/portico/diagnostico'?'portico-diagnostico.html':route==='/gotex/diagnostico'?'gotex-diagnostico.html':route==='/portico-solar'?'portico-solar.html':route==='/gotex'?'gotex.html':route==='/privacidade'?'privacidade.html':route.slice(1);
-      if(req.method!=='GET'||(!files.includes(file)&&!assets.includes(file)))throw fail('Não encontrado.',404);
+      const file=route==='/'?'landing.html':route==='/app'?'index.html':route==='/portico/diagnostico'?'portico-diagnostico.html':route==='/gotex/diagnostico'?'gotex-diagnostico.html':route==='/portico-solar'?'portico-solar.html':route==='/gotex'?'gotex.html':route==='/privacidade'?'privacidade.html':route==='/simular'?'simular.html':route.slice(1);
+      // Sem o portal, a raiz leva ao simulador (link da bio do Instagram).
+      const readMethod=req.method==='GET'||req.method==='HEAD';
+      if(route==='/'&&!features.has('portal')&&readMethod){res.writeHead(302,{Location:'/simular'});return res.end();}
+      if(!readMethod||(!files.includes(file)&&!assets.includes(file))||!fileAllowed(file,features))throw fail('Não encontrado.',404);
       res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':file.endsWith('.png')?'image/png':'text/html; charset=utf-8');
+      // Identificação das empresas por praça (configurável), inserida no HTML pelo servidor.
+      if(file==='privacidade.html'||file==='simular.html'){
+        const html=fs.readFileSync(path.join(__dirname,file),'utf8')
+          .replace('<!--SIMULADOR_CONTROLADORES-->',()=>simulatorService.privacyControllersHtml())
+          .replace('<!--SIMULADOR_EMPRESAS-->',()=>simulatorService.footerHtml());
+        return res.end(html);
+      }
       res.end(fs.readFileSync(path.join(__dirname,file)));
     }catch(error){reply(error.status||400,{error:error.status||error.message?.startsWith('Preencha')?error.message:'Não foi possível concluir a operação. Confira os dados e tente novamente.'});}
   });
@@ -469,6 +499,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
 }
 if(require.main===module){
   const port=Number(process.env.PORT||8080),host=process.env.HOST||'127.0.0.1';
-  createServer().listen(port,host,()=>console.log('SolarPro em http://'+host+':'+port+' · Entre com sua conta ou configure o administrador pelo navegador local.'));
+  // SOLARPRO_DATA_DIR permite guardar o banco fora da pasta do código (ex.: /var/lib/solarpro).
+  createServer(process.env.SOLARPRO_DATA_DIR?{dataDir:process.env.SOLARPRO_DATA_DIR}:{}).listen(port,host,()=>console.log('SolarPro em http://'+host+':'+port+' · Entre com sua conta ou configure o administrador pelo navegador local.'));
 }
 module.exports={createServer};

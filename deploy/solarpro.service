@@ -1,0 +1,34 @@
+# Serviço do SolarPro. Instalado em /etc/systemd/system/solarpro.service pelo instalar.sh.
+[Unit]
+Description=SolarPro (simulador e painel da Pórtico Solar)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=solarpro
+Group=solarpro
+WorkingDirectory=/opt/solarpro/app
+EnvironmentFile=/etc/solarpro/solarpro.env
+ExecStart=/usr/bin/node /opt/solarpro/app/server.js
+Restart=always
+RestartSec=5
+
+# Proteções: o processo só escreve na pasta do banco.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/solarpro
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
