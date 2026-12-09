@@ -12,6 +12,8 @@
   // Empresa que responde pelo lead (gravada pelo simulador): GoTex IT Ltda em SC, Pórtico em MG.
   const responsible=lead=>lead.responsibleCompany?lead.responsibleCompany+(lead.responsibleCnpj?' · CNPJ '+lead.responsibleCnpj:''):'';
   const place=lead=>[lead.city,lead.state].filter(Boolean).join('/');
+  // Carro elétrico incluído no simulador: sinal forte de interesse.
+  const evText=lead=>lead.electricVehicles?`${lead.electricVehicles.count} ${lead.electricVehicles.count>1?'veículos':'veículo'} · ${lead.electricVehicles.kmPerMonth.toLocaleString('pt-BR')} km/mês`:'';
   function badge(status){return node('span',labels[status]||status,'diagnostic-status lead-status-'+String(status).toLowerCase());}
   function whatsappUrl(lead){
     let digits=String(lead.phone||'').replace(/\D/g,'');
@@ -27,6 +29,7 @@
   function row(lead){
     const tr=node('tr');tr.tabIndex=0;tr.dataset.id=lead.id;if(lead.id===selected)tr.className='is-selected';
     const contact=node('td');contact.append(node('strong',lead.name),node('small',' · '+(companies[lead.company]||lead.company)+(lead.responsibleCompany&&!lead.responsibleCompany.startsWith('Pórtico')?' · '+lead.responsibleCompany:'')));
+    if(lead.electricVehicles){const tag=node('span','⚡ Carro elétrico','lead-ev-tag');tag.title=evText(lead);contact.append(' ',tag);}
     tr.append(node('td',lead.protocol),contact,node('td',place(lead)),node('td',date(lead.createdAt)));
     const status=node('td');status.append(badge(lead.status));tr.append(status);
     tr.onclick=()=>loadDetail(lead.id);tr.onkeydown=event=>{if(event.key==='Enter')loadDetail(lead.id);};
@@ -91,7 +94,7 @@
     header.append(heading,badge(lead.status));panel.append(header);
 
     const metrics=node('div',undefined,'diagnostic-metrics');
-    metrics.append(metric('E-mail',lead.email,'mailto:'+lead.email),metric('Telefone / WhatsApp',lead.phone,lead.phone?(lead.source==='simulador'?'https://wa.me/55'+lead.phone.replace(/\D/g,''):'tel:'+lead.phone.replace(/[^\d+]/g,'')):null),metric('Serviço',lead.service),...(lead.region?[metric('Praça',lead.region)]:[]),...(lead.responsibleCompany?[metric('Empresa responsável',responsible(lead))]:[]),metric('Responsável',lead.assignedName||'Sem responsável'));
+    metrics.append(metric('E-mail',lead.email,'mailto:'+lead.email),metric('Telefone / WhatsApp',lead.phone,lead.phone?(lead.source==='simulador'?'https://wa.me/55'+lead.phone.replace(/\D/g,''):'tel:'+lead.phone.replace(/[^\d+]/g,'')):null),metric('Serviço',lead.service),...(lead.region?[metric('Praça',lead.region)]:[]),...(lead.responsibleCompany?[metric('Empresa responsável',responsible(lead))]:[]),...(lead.electricVehicles?[metric('Carro elétrico',evText(lead))]:[]),metric('Responsável',lead.assignedName||'Sem responsável'));
     panel.append(metrics);
     if(lead.notes){const notes=node('div',undefined,'lead-notes');notes.append(node('small','Mensagem do cliente'),node('p',lead.notes));panel.append(notes);}
 

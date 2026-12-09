@@ -32,7 +32,7 @@ O schema inicial do Supplier Hub é aplicado automaticamente pelo servidor por m
 
 ## Simulador público (`/simular`)
 
-Página mobile-first, sem login, pensada para o link da bio do Instagram da Pórtico Solar Energy. Atende duas praças: **Grande Florianópolis (SC)** e **Sul de Minas (MG)**, Alfenas e região. O visitante escolhe a região e a cidade, informa nome, WhatsApp, valor médio da conta **ou** consumo médio em kWh, tipo de telhado e, opcionalmente, interesse em bateria/antiapagão. Antes de enviar, precisa aceitar o aviso de privacidade (LGPD).
+Página mobile-first, sem login, pensada para o link da bio do Instagram da Pórtico Solar Energy. Atende duas praças: **Grande Florianópolis (SC)** e **Sul de Minas (MG)**, Alfenas e região. O visitante escolhe a região e a cidade, informa nome, WhatsApp, valor médio da conta **ou** consumo médio em kWh, tipo de telhado e, opcionalmente, interesse em bateria/antiapagão e **carro elétrico** (veja "Carro elétrico"). Antes de enviar, precisa aceitar o aviso de privacidade (LGPD).
 
 Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
 
@@ -41,10 +41,35 @@ Ao enviar, o servidor (`POST /api/public/simulador`, em `simulator-service.js`):
 3. identifica a praça e a distribuidora da cidade, converte a conta em kWh pela tarifa dessa distribuidora e dimensiona com o `SolarSizingEngine`, usando a irradiação da praça;
 4. calcula a faixa de preço com o `PricingEngine` (modo LEGACY, sem imposto sobre o kit) para o custo de kit mínimo e máximo por Wp da praça e acrescenta o imposto da praça por dentro do preço final, com a mesma fórmula do `PricingEngine` para a base `CUSTOMER_PRICE`: imposto = base × t / (1 − t), ou seja, preço = base / (1 − t);
 5. calcula a economia descontando o Fio B (Lei 14.300) da distribuidora: da energia compensada, a parcela simultânea (geração × simultaneidade) não paga Fio B; o restante, injetado na rede e compensado, paga o Fio B por kWh (veja "Distribuidoras e Fio B" abaixo);
-6. grava um lead da Pórtico com origem `simulador`, cidade, UF, praça (coluna `region`, por exemplo "Sul de Minas") e empresa responsável (GoTex IT Ltda em SC, Pórtico Solar Energy em MG; veja "Empresa responsável por praça"), que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
+6. grava um lead da Pórtico com origem `simulador`, cidade, UF, carro elétrico (quantidade e km/mês, colunas `ev_count` e `ev_km_month`), praça (coluna `region`, por exemplo "Sul de Minas") e empresa responsável (GoTex IT Ltda em SC, Pórtico Solar Energy em MG; veja "Empresa responsável por praça"), que aparece em **Leads** no painel da equipe com o resumo da simulação e link direto para o WhatsApp do cliente;
 7. devolve potência (kWp), módulos, geração mensal, economia mensal e anual, retorno simples em faixa, faixa de investimento e o link `wa.me` para o WhatsApp **da praça**, com a mensagem pré-preenchida.
 
 O resultado é sempre uma estimativa. A página informa que o orçamento final depende de visita técnica. Bateria/antiapagão não entra no preço: o interesse é registrado no lead e o armazenamento é orçado na visita.
+
+### Carro elétrico
+
+Opção recolhida no passo "Seu consumo": **"Quero incluir carro elétrico (atual ou futuro)"**. Ao marcar, o cliente escolhe de 1 a 3 veículos e os km rodados por mês de cada um (padrão 1.000 km, cerca de 33 km por dia). Em "Avançado" pode informar o consumo do carro em kWh/100 km. Só existe no simulador público.
+
+**Cálculo.** Energia de cada veículo, na tomada = km/mês × kWh/100 km ÷ 100 × (1 + perdas de recarga). Exemplo do padrão: 1.000 km × 16 ÷ 100 × 1,10 = **176 kWh/mês**. Essa energia é somada ao consumo da casa (vindo da conta ou dos kWh informados) e o sistema é dimensionado para o total. O resultado mostra, lado a lado, o **sistema só da casa** e o **sistema com o(s) carro(s)** (kWp, módulos e faixa de preço), e o bloco de combustível:
+
+- **Gasolina que deixa de comprar** = km/mês ÷ km/L do carro a combustão × preço do litro da praça;
+- **Recarga com energia solar** = quanto a conta de energia, já com o sistema maior, fica acima da conta com o sistema só da casa. Na prática é o Fio B da energia do carro (recarga à noite: a energia é injetada de dia e compensada). Para referência, a página mostra quanto a recarga somaria na conta **sem** solar;
+- **Economia com combustível** = gasolina − recarga com solar; e o acréscimo de investimento (diferença entre as faixas) dividido por essa economia anual dá o retorno do acréscimo.
+
+O sistema e a economia principais (métricas do topo, payback) passam a ser os do sistema com o carro. A página deixa claro que é estimativa.
+
+| Parâmetro | Padrão | Fonte / variável |
+| --- | --- | --- |
+| km por mês, por veículo | 1.000 | uso médio de carro particular; `SIMULADOR_VE_KM_MES` |
+| Consumo do carro elétrico | 16 kWh/100 km | faixa típica de compactos e médios: 13 a 20 kWh/100 km. No [PBEV](https://www.gov.br/inmetro/pt-br/assuntos/avaliacao-da-conformidade/programa-brasileiro-de-etiquetagem/tabelas-de-eficiencia-energetica/veiculos-automotivos-pbe-veicular) (Inmetro/Conpet) o consumo vem em MJ/km: 16 kWh/100 km = 0,576 MJ/km (1 kWh = 3,6 MJ). O padrão fica na parte de cima da faixa para cobrir o uso real (ar-condicionado, estrada). `SIMULADOR_VE_CONSUMO_KWH_100KM`; o cliente pode informar de 8 a 40 |
+| Perdas de recarga | 10% | carregador e bateria em recarga AC residencial; `SIMULADOR_VE_PERDAS_RECARGA_PCT` (use 0 se o consumo já for medido na tomada) |
+| Carro a combustão | 11 km/L, gasolina | compacto/médio em uso real misto, um pouco abaixo do etiquetado no PBEV; `SIMULADOR_VE_KM_POR_LITRO` |
+| Gasolina comum, SC | R$ 6,31/L | ANP, [Levantamento de Preços de Combustíveis](https://www.gov.br/anp/pt-br/assuntos/precos-e-defesa-da-concorrencia/precos/levantamento-de-precos-de-combustiveis-ultimas-semanas-pesquisadas), média de SC, semana de 29/11 a 05/12/2026 (154 postos); `SIMULADOR_SC_GASOLINA_LITRO` e `SIMULADOR_SC_GASOLINA_DATA` |
+| Gasolina comum, MG | R$ 6,37/L | ANP, mesma pesquisa, média de MG (475 postos); `SIMULADOR_MG_GASOLINA_LITRO` e `SIMULADOR_MG_GASOLINA_DATA` |
+
+Os preços da ANP foram tirados de agregadores que reproduzem a pesquisa semanal (o portal da ANP não pôde ser lido automaticamente): **confira no portal da ANP** e atualize com frequência. Ao trocar o preço, informe a data; sem ela a página mostra "valor configurado". `SIMULADOR_GASOLINA_LITRO` (e `SIMULADOR_GASOLINA_DATA`) vale para as duas praças. Limites: 1 a 3 veículos, até 10.000 km/mês cada, e o consumo total (casa + carros) segue o limite de 20.000 kWh/mês.
+
+**Leads.** O lead grava a quantidade de veículos (`ev_count`) e a soma dos km/mês (`ev_km_month`); o serviço fica "Simulador solar + carro elétrico" e as notas trazem o detalhe (km de cada carro, kWh/mês, sistema só da casa e gasolina evitada). No painel, **Leads** mostra a etiqueta "⚡ Carro elétrico" na lista, o campo "Carro elétrico" no detalhe e um filtro "Incluiu carro elétrico" (`GET /api/admin/leads?ev=1`). É um bom sinal de interesse.
 
 ### Praças e cidades
 
@@ -189,6 +214,8 @@ Gerais:
 
 - `SIMULADOR_SIMULTANEIDADE_PCT` — parte da geração consumida na hora, que não paga Fio B (padrão 30, residencial).
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
+- `SIMULADOR_VE_KM_MES`, `SIMULADOR_VE_CONSUMO_KWH_100KM`, `SIMULADOR_VE_PERDAS_RECARGA_PCT`, `SIMULADOR_VE_KM_POR_LITRO` — carro elétrico (padrões 1.000, 16, 10 e 11; veja "Carro elétrico").
+- `SIMULADOR_GASOLINA_LITRO`, `SIMULADOR_GASOLINA_DATA` (ou com `SC_`/`MG_`, por praça) — preço da gasolina comum e data do levantamento da ANP.
 
 O servidor não lê `.env` sozinho. Copie `.env.example` para `.env`, preencha e rode:
 
@@ -285,4 +312,4 @@ A publicação e a contratação de serviços externos não foram realizadas.
 node --test tests/*.test.js
 ```
 
-Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp, empresa responsável por praça e CNPJ) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP, a empresa responsável no lead e o controlador dos dados em `/privacidade`.
+Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp, empresa responsável por praça e CNPJ) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP, a empresa responsável no lead e o controlador dos dados em `/privacidade`; e o carro elétrico (padrões, validação, sistema só da casa × casa + carro, gasolina evitada, gravação no lead e filtro do painel).

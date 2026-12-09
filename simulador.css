@@ -53,11 +53,28 @@
 .sim-footer-company{font-size:12.5px;line-height:1.5;max-width:720px}
 .sim-company{font-size:13px;line-height:1.5;color:#33463d;background:#eef5f1;border-radius:10px;padding:10px 12px;margin:0 0 12px}
 .sim-company:empty{display:none}
+.sim-ev{grid-column:1/-1;border:1px dashed var(--line);border-radius:10px;padding:12px}
+.sim-ev-fields{display:grid;gap:12px;margin-top:12px}
+.sim-ev-help,.sim-ev-note{font-size:12px;line-height:1.5;color:#52635a;margin:0}
+.sim-ev-km{display:grid;gap:12px}
+.sim-ev-advanced summary{cursor:pointer;font-size:12.5px;font-weight:700;color:var(--green)}
+.sim-ev-advanced label{display:block;margin-top:10px}
+.sim-ev-result{margin:14px 0;border:1px solid #d6e8c4;border-radius:12px;padding:14px;background:#f8fcf3}
+.sim-ev-result h3{margin:0 0 6px;font:800 17px Manrope,sans-serif;color:var(--ink)}
+.sim-ev-summary{font-size:12.5px;color:#52635a;margin:0 0 12px;line-height:1.5}
+.sim-compare,.sim-fuel{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.sim-fuel{grid-template-columns:1fr}
+.sim-compare div,.sim-fuel div{background:#fff;border-radius:10px;padding:12px;border:1px solid #e3ece0}
+.sim-compare div.is-ev,.sim-fuel div.is-ev{border-color:#9fd36a;background:#f1fae6}
+.sim-compare small,.sim-fuel small{display:block;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.sim-compare strong,.sim-fuel strong{display:block;font:800 19px Manrope,sans-serif;margin:4px 0 2px;color:var(--ink)}
+.sim-compare span,.sim-fuel span{display:block;font-size:12px;color:#52635a;line-height:1.45}
 @media(min-width:720px){
   .sim-header{padding:40px clamp(22px,8vw,110px) 90px}
   .sim-card{padding:34px}
   .sim-card fieldset{grid-template-columns:1fr 1fr}
   .sim-card fieldset .sim-toggle,.sim-card fieldset .sim-check{grid-column:1/-1}
   .sim-metrics{grid-template-columns:repeat(3,1fr)}
+  .sim-fuel{grid-template-columns:repeat(3,1fr)}
   .sim-footer{flex-direction:row;text-align:left}
 }

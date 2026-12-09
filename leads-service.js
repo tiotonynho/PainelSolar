@@ -23,13 +23,17 @@ function createLeadService(db){
   // GoTex IT Ltda em SC, Pórtico Solar Energy em MG. Vazia nos leads antigos.
   addColumn('responsible_company','TEXT');
   addColumn('responsible_cnpj','TEXT');
+  // Carro elétrico incluído no simulador: quantidade de veículos e km/mês somados.
+  // 0 ou vazio = não incluiu. Sinal forte de interesse; aparece no painel.
+  addColumn('ev_count','INTEGER');
+  addColumn('ev_km_month','INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS leads_created ON leads(created_at)');
 
   const fail=(message,status=400)=>Object.assign(new Error(message),{status});
   const userName=id=>id?db.prepare('SELECT name FROM users WHERE id=?').get(id)?.name||null:null;
   const toLead=row=>({
     id:row.id,protocol:row.protocol,name:row.name,email:row.email,phone:row.phone||'',city:row.city,state:row.state||'',
-    region:row.region||'',company:row.company,responsibleCompany:row.responsible_company||'',responsibleCnpj:row.responsible_cnpj||'',service:row.service||'',notes:row.notes||'',source:row.source||'',status:row.status||'NEW',
+    region:row.region||'',company:row.company,responsibleCompany:row.responsible_company||'',responsibleCnpj:row.responsible_cnpj||'',electricVehicles:row.ev_count>0?{count:row.ev_count,kmPerMonth:row.ev_km_month||0}:null,service:row.service||'',notes:row.notes||'',source:row.source||'',status:row.status||'NEW',
     assignedTo:row.assigned_to||null,assignedName:userName(row.assigned_to),createdAt:row.created_at,updatedAt:row.updated_at||row.created_at
   });
   const canSee=(row,user)=>user.role==='admin'||!row.assigned_to||row.assigned_to===user.id;
@@ -39,8 +43,9 @@ function createLeadService(db){
     return row;
   };
 
-  function create(data,{ip='',responsibleCompany:rawResponsible='',responsibleCnpj:rawCnpj=''}={}){
+  function create(data,{ip='',responsibleCompany:rawResponsible='',responsibleCnpj:rawCnpj='',electricVehicleCount=0,electricVehicleKmPerMonth=0}={}){
     const name=String(data.name||'').trim(),email=String(data.email||'').trim().toLowerCase(),phone=String(data.phone||'').trim().slice(0,30),city=String(data.city||'').trim(),state=String(data.state||'').trim().toUpperCase(),company=String(data.company||'').trim().toLowerCase(),service=String(data.service||'').trim().slice(0,120),notes=String(data.notes||'').trim().slice(0,2000),source=String(data.source||'').trim().slice(0,120),region=String(data.region||'').trim().slice(0,60),responsibleCompany=String(rawResponsible||'').trim().slice(0,120),responsibleCnpj=String(rawCnpj||'').trim().slice(0,20);
+    const evCount=Math.max(0,Math.min(9,Math.round(Number(electricVehicleCount)||0))),evKm=evCount?Math.max(0,Math.round(Number(electricVehicleKmPerMonth)||0)):0;
     if(!COMPANIES.includes(company))throw fail('Selecione uma empresa válida para o atendimento.');
     if(data.privacyAccepted!==undefined&&data.privacyAccepted!==true)throw fail('Confirme a finalidade do uso dos dados.');
     if(state&&state!=='OUTRO'&&!/^[A-Z]{2}$/.test(state))throw fail('Informe uma UF válida.');
@@ -49,11 +54,11 @@ function createLeadService(db){
     const reachableByPhone=!email&&phone.replace(/\D/g,'').length>=10;
     if(name.length<2||name.length>120||!(validEmail||reachableByPhone)||!city||city.length>120)throw fail('Informe nome, e-mail (ou WhatsApp) e cidade válidos.');
     const id=crypto.randomUUID(),protocol=(company==='gotex'?'GT':'PS')+'-'+new Date().getFullYear()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase(),now=Date.now();
-    db.prepare("INSERT INTO leads(id,name,email,phone,city,state,region,responsible_company,responsible_cnpj,company,service,notes,source,protocol,created_at,ip,status,history,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'NEW','[]',?)").run(id,name,email,phone,city,state||null,region||null,responsibleCompany||null,responsibleCnpj||null,company,service||null,notes||null,source,protocol,now,ip,now);
+    db.prepare("INSERT INTO leads(id,name,email,phone,city,state,region,responsible_company,responsible_cnpj,ev_count,ev_km_month,company,service,notes,source,protocol,created_at,ip,status,history,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'NEW','[]',?)").run(id,name,email,phone,city,state||null,region||null,responsibleCompany||null,responsibleCnpj||null,evCount||null,evCount?evKm:null,company,service||null,notes||null,source,protocol,now,ip,now);
     return {id,protocol};
   }
 
-  function list(user,{status,company,q,page,pageSize}={}){
+  function list(user,{status,company,q,electricVehicle,page,pageSize}={}){
     const where=[],params=[];
     if(user.role!=='admin'){where.push('(assigned_to IS NULL OR assigned_to=?)');params.push(user.id);}
     if(status){
@@ -61,6 +66,7 @@ function createLeadService(db){
       else if(LEAD_STATUSES.includes(status)){where.push('status=?');params.push(status);}
     }
     if(company&&COMPANIES.includes(company)){where.push('company=?');params.push(company);}
+    if(electricVehicle==='1')where.push('ev_count>0');
     if(q){const term='%'+String(q).trim().slice(0,120)+'%';where.push('(name LIKE ? OR email LIKE ? OR phone LIKE ? OR protocol LIKE ? OR city LIKE ? OR region LIKE ?)');params.push(term,term,term,term,term,term);}
     const clause=where.length?' WHERE '+where.join(' AND '):'';
     const size=Math.min(50,Math.max(1,Number(pageSize)||10)),current=Math.max(1,Number(page)||1);

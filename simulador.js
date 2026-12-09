@@ -10,6 +10,8 @@
 
   // Cidades por região vêm de /api/public/simulador/config (lista configurável no servidor).
   let regions=[],footerText='';
+  // Carro elétrico: padrões vêm do servidor (SIMULADOR_VE_*); estes valem até a configuração chegar.
+  let evConfig={maxVehicles:3,defaultKmPerMonth:1000,maxKmPerMonth:10000,kwhPer100Km:16,minKwhPer100Km:8,maxKwhPer100Km:40,chargingLossRate:0.1,combustionKmPerLiter:11};
   // Identificação da empresa: em SC, a marca Pórtico é operada pela GoTex IT Ltda (CDC).
   const controllerDefault=$('#simController').textContent;
   function syncCompany(){
@@ -31,11 +33,27 @@
     select.replaceChildren(new Option('Selecione',''),...regions.map(region=>new Option(`${region.label} (${region.state})`,region.id)));
     if(regions.some(region=>region.id===current))select.value=current;
     footerText=config.footer||$('#simFooterCompany').textContent;
+    if(config.electricVehicle){evConfig=config.electricVehicle;form.elements.evKwhPer100Km.placeholder=num(evConfig.kwhPer100Km);syncEvKm();}
     fillCities();syncFields();syncCompany();
   }).catch(()=>{status.className='form-status error';status.textContent='Não foi possível carregar as cidades. Recarregue a página.';});
   form.elements.region.addEventListener('change',()=>{fillCities();syncCompany();});
 
+  // Um campo de km/mês por veículo, com o padrão preenchido; mantém o que o cliente já digitou.
+  function syncEvKm(){
+    const list=$('#evKmList'),count=Number(form.elements.evCount.value)||1,previous=[...list.querySelectorAll('input')].map(input=>input.value);
+    list.replaceChildren(...Array.from({length:count},(_,index)=>{
+      const label=document.createElement('label'),input=document.createElement('input'),help=document.createElement('small');
+      label.append(count>1?`Km rodados por mês, carro ${index+1}`:'Km rodados por mês');
+      Object.assign(input,{name:'evKm',inputMode:'numeric',value:previous[index]??String(evConfig.defaultKmPerMonth),maxLength:6});
+      help.textContent=index?'':`Média de uso do carro. Se não souber, deixe ${num(evConfig.defaultKmPerMonth)} km (cerca de 33 km por dia).`;
+      label.append(input,help);return label;
+    }));
+  }
+  form.elements.evCount.addEventListener('change',syncEvKm);
+  syncEvKm();
+
   function syncFields(){
+    $('#evFields').classList.toggle('sim-hidden',!form.elements.includeEv.checked);
     const mode=form.elements.inputMode.value;
     $('#billField').classList.toggle('sim-hidden',mode!=='bill');
     $('#kwhField').classList.toggle('sim-hidden',mode!=='kwh');
@@ -64,6 +82,11 @@
     const mode=f.inputMode.value,field=mode==='bill'?f.billAmount:f.consumptionKwh;
     mark(field,!/^\s*\d[\d.,]*\s*$/.test(field.value));
     mark(f.roofType,!f.roofType.value);
+    if(f.includeEv.checked){
+      for(const input of form.querySelectorAll('input[name="evKm"]')){const km=Number(input.value.trim().replace(/\./g,''));mark(input,!/^\s*\d[\d.]*\s*$/.test(input.value)||!(km>=1&&km<=evConfig.maxKmPerMonth));}
+      const kwh=f.evKwhPer100Km.value.trim().replace(',','.');
+      mark(f.evKwhPer100Km,!!kwh&&!(Number(kwh)>=evConfig.minKwhPer100Km&&Number(kwh)<=evConfig.maxKwhPer100Km));
+    }
     return errors;
   }
 
@@ -77,7 +100,8 @@
     const payload={
       name:f.name.value,phone:f.phone.value,region:f.region.value,city:f.city.value,otherCity:f.otherCity.value,
       roofType:f.roofType.value,connectionType:f.connectionType.value,wantsBattery:f.wantsBattery.checked,privacyAccepted:true,website:f.website.value,
-      ...(mode==='bill'?{billAmount:f.billAmount.value}:{consumptionKwh:f.consumptionKwh.value})
+      ...(mode==='bill'?{billAmount:f.billAmount.value}:{consumptionKwh:f.consumptionKwh.value}),
+      ...(f.includeEv.checked?{electricVehicles:{count:Number(f.evCount.value),kmPerMonth:[...form.querySelectorAll('input[name="evKm"]')].map(input=>input.value),kwhPer100Km:f.evKwhPer100Km.value}}:{})
     };
     button.disabled=true;status.textContent='Calculando sua simulação…';
     try{
@@ -104,6 +128,7 @@
     out('tariff').textContent=`tarifa de referência de R$ ${num(s.tariffPerKwh,2)}/kWh${s.distributorName?` (${s.distributorName})`:''}, com ligação ${({MONOPHASIC:'monofásica',BIPHASIC:'bifásica',TRIPHASIC:'trifásica'})[s.connectionType]}`;
     out('fioB').textContent=s.fioB.applied?`A economia já desconta o Fio B (Lei 14.300) sobre a energia injetada na rede: cerca de ${brl(s.fioB.monthlyCost)}/mês.`:'A economia ainda não desconta o Fio B (Lei 14.300), que reduz um pouco o valor real.';
     $('#simCompany').textContent=s.company?`Fornecedor: ${s.company.identification}.`:'';
+    renderEv(s);
     $('#simBatteryNote').classList.toggle('sim-hidden',!s.wantsBattery);
     const whatsapp=$('#simWhatsapp');
     if(data.whatsappUrl){whatsapp.href=data.whatsappUrl;whatsapp.classList.remove('sim-hidden');}
@@ -113,6 +138,30 @@
     result.classList.remove('sim-hidden');
     result.focus();
     result.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+
+  // Lado a lado: sistema só da casa e com o(s) carro(s), e a gasolina que deixa de comprar.
+  function renderEv(s){
+    const ev=s.electricVehicles,box=$('#simEvResult');
+    box.classList.toggle('sim-hidden',!ev);
+    if(!ev)return;
+    const range=r=>r?`${brl(r.min)} a ${brl(r.max)}`:'Faixa de preço pelo WhatsApp';
+    const plural=ev.count>1?'carros':'carro';
+    out('evSummary').textContent=`${ev.count} ${plural}, ${ev.kmPerMonth.map(km=>num(km)).join(' + ')} km/mês: cerca de ${num(ev.monthlyKwh)} kWh/mês para carregar em casa (${num(ev.kwhPer100Km,1)} kWh/100 km + ${num(ev.chargingLossRate*100)}% de perdas na recarga). Consumo total considerado: ${num(s.totalConsumptionKwh)} kWh/mês.`;
+    out('homeKwp').textContent=`${num(ev.homeOnly.installedKwp,2)} kWp`;
+    out('homeModules').textContent=`${ev.homeOnly.moduleCount} módulos de ${ev.homeOnly.modulePowerWp} W`;
+    out('homePrice').textContent=range(ev.homeOnly.priceRange);
+    out('evKwp').textContent=`${num(ev.withVehicles.installedKwp,2)} kWp`;
+    out('evModules').textContent=`${ev.withVehicles.moduleCount} módulos (+${ev.extraModules})`;
+    out('evPrice').textContent=range(ev.withVehicles.priceRange);
+    const f=ev.fuel;
+    out('fuelCost').textContent=f.monthlyCost===null?'—':`${brl(f.monthlyCost)}/mês`;
+    out('fuelDetail').textContent=f.monthlyCost===null?'':`${num(ev.totalKmPerMonth)} km ÷ ${num(f.kmPerLiter)} km/L × R$ ${num(f.gasolinePricePerLiter,2)}/L (${f.source}${f.date?', '+f.date:''})`;
+    out('solarCost').textContent=`${brl(ev.solarChargingMonthlyCost)}/mês`;
+    out('gridCost').textContent=`Sem solar, a recarga somaria cerca de ${brl(ev.gridChargingMonthlyCost)}/mês na conta. Com o sistema maior, sobra só o Fio B da energia usada à noite.`;
+    out('fuelSavings').textContent=ev.monthlyFuelSavings===null?'—':`${brl(ev.monthlyFuelSavings)}/mês`;
+    out('fuelPayback').textContent=ev.extraPaybackYears?`O acréscimo de ${brl(ev.extraPriceRange.min)} a ${brl(ev.extraPriceRange.max)} no sistema se paga em ${num(ev.extraPaybackYears.min,1)} a ${num(ev.extraPaybackYears.max,1)} anos só com a gasolina.`:(ev.annualFuelSavings?`Cerca de ${brl(ev.annualFuelSavings)} por ano.`:'');
+    out('evNote').textContent=`Estimativa: compara com um carro a gasolina de ${num(f.kmPerLiter)} km/L e considera a recarga em casa. O consumo real depende do modelo, do trajeto e do jeito de dirigir; o preço da gasolina muda toda semana.`;
   }
 
   $('#simAgain').addEventListener('click',()=>{

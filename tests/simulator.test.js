@@ -427,3 +427,99 @@ test('rota pública grava a empresa responsável no lead e identifica as empresa
   assert.match(privacy,/Grande Florianópolis \(SC\): <strong>GoTex IT Ltda<\/strong>, CNPJ 60\.553\.533\/0001-22/);
   assert.match(privacy,/Sul de Minas \(MG\): <strong>Pórtico Solar Energy<\/strong>\./);
 });
+
+// ---- Carro elétrico ----
+const {SIMULATOR_EV_DEFAULTS}=require('../pricing-config');
+const evInput={...validInput,electricVehicles:{count:1,kmPerMonth:['1.000']}};
+
+test('carro elétrico: padrões documentados (16 kWh/100 km, 10% de perdas, 11 km/L, gasolina ANP por praça) e variáveis SIMULADOR_VE_*',()=>{
+  const config=Simulator.loadSimulatorConfig({});
+  assert.deepEqual({km:config.ev.defaultKmPerMonth,kwh:config.ev.kwhPer100Km,loss:config.ev.chargingLossRate,kmL:config.ev.combustionKmPerLiter,max:config.ev.maxVehicles},{km:1000,kwh:16,loss:0.10,kmL:11,max:3});
+  assert.equal(SIMULATOR_EV_DEFAULTS.kwhPer100Km,16);
+  assert.equal(config.regions.SC.fuel.gasolinePricePerLiter,6.31);assert.equal(config.regions.MG.fuel.gasolinePricePerLiter,6.37);
+  assert.match(config.regions.SC.fuel.source,/ANP/);assert.match(config.regions.SC.fuel.date,/2026/);
+  const custom=Simulator.loadSimulatorConfig({SIMULADOR_VE_KM_MES:'1500',SIMULADOR_VE_CONSUMO_KWH_100KM:'14,5',SIMULADOR_VE_PERDAS_RECARGA_PCT:'0',SIMULADOR_VE_KM_POR_LITRO:'12',SIMULADOR_SC_GASOLINA_LITRO:'6,59',SIMULADOR_SC_GASOLINA_DATA:'semana de 06/12/2026'});
+  assert.deepEqual({km:custom.ev.defaultKmPerMonth,kwh:custom.ev.kwhPer100Km,loss:custom.ev.chargingLossRate,kmL:custom.ev.combustionKmPerLiter},{km:1500,kwh:14.5,loss:0,kmL:12});
+  assert.deepEqual(custom.regions.SC.fuel,{gasolinePricePerLiter:6.59,date:'semana de 06/12/2026',source:'valor configurado'});
+  assert.equal(custom.regions.MG.fuel.gasolinePricePerLiter,6.37,'preço por praça não muda a outra');
+  assert.equal(Simulator.loadSimulatorConfig({SIMULADOR_GASOLINA_LITRO:'6'}).regions.MG.fuel.gasolinePricePerLiter,6,'valor geral vale para as duas');
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_VE_CONSUMO_KWH_100KM:'90'}),/CONSUMO_KWH_100KM/);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_VE_KM_POR_LITRO:'0'}),/KM_POR_LITRO/);
+  assert.throws(()=>Simulator.loadSimulatorConfig({SIMULADOR_MG_GASOLINA_LITRO:'0'}),/GASOLINA_LITRO/);
+});
+
+test('carro elétrico: validação de quantidade, km e consumo; km vazio usa 1.000 e "1.000" é mil',()=>{
+  const config=Simulator.loadSimulatorConfig({});
+  const ev=data=>Simulator.validateSimulatorInput({...validInput,electricVehicles:data},config).electricVehicles;
+  assert.equal(Simulator.validateSimulatorInput(validInput,config).electricVehicles,null);
+  assert.equal(ev({include:false,count:2}),null);
+  const one=ev({count:1,kmPerMonth:['1.000']});
+  assert.deepEqual(one.kmPerMonth,[1000]);closeTo(one.monthlyKwh,1000*16/100*1.1);assert.equal(one.kwhPer100KmInformed,false);
+  const three=ev({count:3,kmPerMonth:['800','',1500],kwhPer100Km:'13,5'});
+  assert.deepEqual(three.kmPerMonth,[800,1000,1500]);assert.equal(three.totalKmPerMonth,3300);
+  closeTo(three.monthlyKwh,3300*13.5/100*1.1);assert.equal(three.kwhPer100KmInformed,true);
+  for(const [data,message] of [[{count:0},/1 a 3/],[{count:4},/1 a 3/],[{count:1.5},/1 a 3/],[{count:1,kmPerMonth:['abc']},/km/],[{count:1,kmPerMonth:['0']},/km/],[{count:1,kmPerMonth:['20000']},/km/],[{count:1,kwhPer100Km:'5'},/kWh\/100 km/],['sim',/inválidos/]])
+    assert.throws(()=>ev(data),message,JSON.stringify(data));
+  assert.throws(()=>Simulator.validateSimulatorInput({...validInput,consumptionKwh:'19900',electricVehicles:{count:1}},config),/limite/);
+});
+
+test('carro elétrico: soma o consumo, compara sistema só da casa com casa + carro e calcula a gasolina evitada',()=>{
+  const config=Simulator.loadSimulatorConfig({...priced,SIMULADOR_FIO_B_KWH:''});
+  const home=Simulator.simulate(Simulator.validateSimulatorInput(validInput,config),config);
+  const input=Simulator.validateSimulatorInput(evInput,config);
+  const result=Simulator.simulate(input,config),ev=result.electricVehicles,flat=sc(config);
+  assert.equal(home.electricVehicles,null);
+  closeTo(result.totalConsumptionKwh,input.consumptionKwh+176,1e-9);
+  // Sistema principal = casa + carro, dimensionado pelo SolarSizingEngine com o consumo total.
+  const sizing=SolarSizingEngine.calculateSizing({monthlyConsumptionKwh:result.totalConsumptionKwh,connectionType:'BIPHASIC',hsp:flat.hsp,monthlyHspProfile:flat.monthlyHspProfile,performanceRatio:config.performanceRatio,modulePowerWp:config.modulePowerWp});
+  assert.equal(result.moduleCount,sizing.moduleCount);assert.equal(ev.withVehicles.moduleCount,sizing.moduleCount);
+  // Sistema só da casa = simulação sem o carro.
+  assert.deepEqual(ev.homeOnly.priceRange,home.priceRange);assert.equal(ev.homeOnly.moduleCount,home.moduleCount);closeTo(ev.homeOnly.monthlySavings,home.monthlySavings);
+  assert.ok(ev.withVehicles.moduleCount>ev.homeOnly.moduleCount);
+  assert.equal(ev.extraModules,ev.withVehicles.moduleCount-ev.homeOnly.moduleCount);
+  assert.deepEqual(ev.extraPriceRange,{min:result.priceRange.min-home.priceRange.min,max:result.priceRange.max-home.priceRange.max});
+  // Gasolina: km ÷ km/L × preço da praça (SC 6,31).
+  closeTo(ev.fuel.monthlyCost,1000/11*6.31,1e-9);assert.equal(ev.fuel.gasolinePricePerLiter,6.31);
+  // Recarga na rede sem solar: aumento da conta pelos 176 kWh, na faixa de 17%.
+  closeTo(ev.gridChargingMonthlyCost,176*SC_TARIFF,1e-6);
+  // Com solar sobra pouco (Fio B), nunca negativo, e bem menos que a recarga na rede.
+  assert.ok(ev.solarChargingMonthlyCost>=0&&ev.solarChargingMonthlyCost<ev.gridChargingMonthlyCost);
+  closeTo(ev.monthlyFuelSavings,ev.fuel.monthlyCost-ev.solarChargingMonthlyCost,1e-9);
+  closeTo(ev.extraPaybackYears.min,ev.extraPriceRange.min/(ev.monthlyFuelSavings*12));
+  const notes=Simulator.buildLeadNotes(input,result);
+  for(const part of ['Carro elétrico: 1 veículo, 1.000 km/mês','~176 kWh/mês','Sistema só da casa','Gasolina evitada','casa + carro'])assert.ok(notes.includes(part),part);
+  // Sem custo do kit, não há acréscimo de preço nem retorno, mas a gasolina aparece.
+  const unpriced=Simulator.loadSimulatorConfig({});
+  const free=Simulator.simulate(Simulator.validateSimulatorInput(evInput,unpriced),unpriced).electricVehicles;
+  assert.equal(free.extraPriceRange,null);assert.equal(free.extraPaybackYears,null);assert.ok(free.monthlyFuelSavings>0);
+});
+
+test('rota pública grava no lead o carro elétrico e os km, e o painel filtra esses leads',async t=>{
+  const dir=path.join(__dirname,'tmp','simulator-ev-'+crypto.randomUUID());fs.mkdirSync(dir,{recursive:true});
+  const server=createServer({dataDir:dir,simulatorConfig:Simulator.loadSimulatorConfig(priced)});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  async function request(route,method='GET',data,cookie=''){
+    const response=await fetch(base+route,{method,headers:{'Content-Type':'application/json',cookie},body:data?JSON.stringify(data):undefined});
+    return {status:response.status,data:await response.json(),cookie:response.headers.get('set-cookie')?.split(';')[0]};
+  }
+  const config=await request('/api/public/simulador/config');
+  assert.equal(config.data.electricVehicle.kwhPer100Km,16);assert.equal(config.data.electricVehicle.maxVehicles,3);
+  assert.equal(config.data.regions[0].fuel.gasolinePricePerLiter,6.31);
+  const page=await fetch(base+'/simular').then(r=>r.text());
+  assert.match(page,/Quero incluir carro elétrico \(atual ou futuro\)/);
+  const withEv=await request('/api/public/simulador','POST',{...validInput,electricVehicles:{count:2,kmPerMonth:['1000','600']}});
+  assert.equal(withEv.status,201);
+  assert.equal(withEv.data.simulation.electricVehicles.totalKmPerMonth,1600);
+  assert.match(withEv.data.whatsappMessage,/Carro elétrico: 2 veículos/);
+  const without=await request('/api/public/simulador','POST',validInput);
+  assert.equal(without.status,201);
+  const admin=(await request('/api/auth/setup','POST',{name:'Admin',email:'admin@example.com',password:'admin-password-123'})).cookie;
+  const all=await request('/api/admin/leads','GET',null,admin);
+  const evLead=all.data.items.find(item=>item.protocol===withEv.data.protocol),plain=all.data.items.find(item=>item.protocol===without.data.protocol);
+  assert.deepEqual(evLead.electricVehicles,{count:2,kmPerMonth:1600});
+  assert.match(evLead.service,/carro elétrico/);assert.match(evLead.notes,/Carro elétrico/);
+  assert.equal(plain.electricVehicles,null);
+  const filtered=await request('/api/admin/leads?ev=1','GET',null,admin);
+  assert.deepEqual(filtered.data.items.map(item=>item.protocol),[withEv.data.protocol]);
+});

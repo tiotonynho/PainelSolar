@@ -61,6 +61,30 @@ const SIMULATOR_DEFAULTS = Object.freeze({
   maxConsumptionKwh: 20000
 });
 
+// Carro elétrico no simulador (opcional): o consumo dos veículos é somado ao da casa.
+// Energia por veículo = km/mês × kWh/100 km ÷ 100 × (1 + perdas de recarga).
+// - Consumo padrão 16 kWh/100 km. Faixa típica de carros elétricos compactos e médios:
+//   13 a 20 kWh/100 km. No PBEV (Programa Brasileiro de Etiquetagem Veicular,
+//   Inmetro/Conpet) o consumo dos elétricos vem em MJ/km (1 kWh = 3,6 MJ; 16 kWh/100 km
+//   = 0,576 MJ/km). O padrão fica na parte de cima da faixa para cobrir uso real
+//   (ar-condicionado, estrada, trânsito). Confira a tabela PBEV vigente do modelo do cliente.
+// - Perdas de recarga 10%: energia perdida no carregador e na bateria entre a tomada e a
+//   bateria em recarga AC residencial. Se o consumo usado já for medido na tomada, use 0.
+// - Carro a combustão 11 km/L com gasolina: compacto/médio em uso real misto, um pouco
+//   abaixo dos valores etiquetados no PBEV.
+// - Preço da gasolina: por praça, em SIMULATOR_REGIONS (fuel), com fonte e data.
+// Configurável por SIMULADOR_VE_* e SIMULADOR_<PRAÇA>_GASOLINA_* (veja o README).
+const SIMULATOR_EV_DEFAULTS = Object.freeze({
+  maxVehicles: 3,
+  defaultKmPerMonth: 1000,
+  maxKmPerMonth: 10000,
+  kwhPer100Km: 16,
+  minKwhPer100Km: 8,
+  maxKwhPer100Km: 40,
+  chargingLossRate: 0.10,
+  combustionKmPerLiter: 11
+});
+
 // Distribuidoras (B1 convencional residencial). Valores sem tributos da Resolução
 // Homologatória (REH) da ANEEL vigente, conferidos na base de dados abertos da ANEEL
 // "Tarifas homologadas" e "Componentes tarifárias" (dadosabertos.aneel.gov.br).
@@ -152,6 +176,9 @@ const SIMULATOR_REGIONS = Object.freeze({
       cnpj: '60.553.533/0001-22',
       whatsappName: 'Pórtico Solar, unidade SC (GoTex IT)'
     }),
+    // Gasolina comum, preço médio de revenda em SC: ANP, Levantamento de Preços de
+    // Combustíveis, semana de 29/11 a 05/12/2026 (154 postos). Revisar com frequência.
+    fuel: Object.freeze({gasolinePricePerLiter: 6.31, date: '29/11 a 05/12/2026', source: 'ANP, Levantamento de Preços de Combustíveis, média de SC'}),
     monthlyHspProfile: Object.freeze([5.44, 5.32, 4.95, 4.34, 3.84, 3.37, 3.45, 4.06, 3.82, 4.34, 5.20, 5.49]),
     cities: Object.freeze([
       Object.freeze({name: 'Florianópolis', distributor: 'CELESC'}),
@@ -174,10 +201,13 @@ const SIMULATOR_REGIONS = Object.freeze({
       cnpj: '',
       whatsappName: 'Pórtico Solar'
     }),
+    // Gasolina comum em MG: ANP, Levantamento de Preços de Combustíveis, semana de
+    // 29/11 a 05/12/2026 (475 postos). Revisar com frequência.
+    fuel: Object.freeze({gasolinePricePerLiter: 6.37, date: '29/11 a 05/12/2026', source: 'ANP, Levantamento de Preços de Combustíveis, média de MG'}),
     monthlyHspProfile: Object.freeze([5.18, 5.61, 5.09, 5.19, 4.82, 4.67, 4.98, 5.70, 5.38, 5.33, 4.94, 5.13]),
     cities: Object.freeze(['Alfenas', 'Alterosa', 'Areado', 'Campo do Meio', 'Campos Gerais', 'Carmo do Rio Claro', 'Divisa Nova', 'Fama', 'Machado', 'Paraguaçu', 'Poço Fundo', 'Serrania', 'Três Pontas', 'Varginha'].map(name => Object.freeze({name, distributor: 'CEMIG'})))
   })
 });
 
-return {PRICING_CONFIG, PRICING_MODES, TAX_BASES, COMMISSION_BASES, FREIGHT_STATUSES, SIMULATOR_DEFAULTS, SIMULATOR_DISTRIBUTORS, SIMULATOR_REGIONS};
+return {PRICING_CONFIG, PRICING_MODES, TAX_BASES, COMMISSION_BASES, FREIGHT_STATUSES, SIMULATOR_DEFAULTS, SIMULATOR_EV_DEFAULTS, SIMULATOR_DISTRIBUTORS, SIMULATOR_REGIONS};
 });

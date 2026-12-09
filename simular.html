@@ -46,6 +46,20 @@
       </div>
       <label id="billField">Valor médio da conta de luz (R$)<input name="billAmount" inputmode="decimal" placeholder="Ex.: 450"><small>Use a média dos últimos meses.</small></label>
       <label id="kwhField" class="sim-hidden">Consumo médio mensal (kWh)<input name="consumptionKwh" inputmode="numeric" placeholder="Ex.: 400"><small>Aparece na sua fatura como “consumo” ou “kWh”.</small></label>
+      <div class="sim-ev" id="simEv">
+        <label class="sim-check"><input type="checkbox" name="includeEv" aria-controls="evFields"> <span>Quero incluir carro elétrico (atual ou futuro) <small>(opcional)</small></span></label>
+        <div class="sim-ev-fields sim-hidden" id="evFields">
+          <p class="sim-ev-help">Somamos a energia para carregar o carro em casa ao seu consumo e mostramos o sistema com e sem o carro.</p>
+          <label>Quantos carros elétricos?
+            <select name="evCount"><option value="1" selected>1</option><option value="2">2</option><option value="3">3</option></select>
+          </label>
+          <div class="sim-ev-km" id="evKmList"></div>
+          <details class="sim-ev-advanced">
+            <summary>Avançado: consumo do carro</summary>
+            <label>Consumo do carro (kWh/100 km)<input name="evKwhPer100Km" inputmode="decimal" placeholder="16"><small>Deixe vazio para usar 16 kWh/100 km. Carros elétricos compactos e médios gastam de 13 a 20 kWh/100 km (veja a etiqueta PBEV/Inmetro do modelo). Já consideramos 10% de perdas na recarga.</small></label>
+          </details>
+        </div>
+      </div>
     </fieldset>
     <fieldset>
       <legend><b>3</b> Seu imóvel</legend>
@@ -95,6 +109,20 @@
       <small>Faixa de investimento estimada</small>
       <strong data-out="price"></strong>
     </div>
+    <section class="sim-ev-result sim-hidden" id="simEvResult" aria-label="Comparação com carro elétrico">
+      <h3>Com o carro elétrico</h3>
+      <p class="sim-ev-summary" data-out="evSummary"></p>
+      <div class="sim-compare">
+        <div><small>Só a casa</small><strong data-out="homeKwp"></strong><span data-out="homeModules"></span><span data-out="homePrice"></span></div>
+        <div class="is-ev"><small>Casa + carro</small><strong data-out="evKwp"></strong><span data-out="evModules"></span><span data-out="evPrice"></span></div>
+      </div>
+      <div class="sim-fuel">
+        <div><small>Gasolina que deixa de comprar</small><strong data-out="fuelCost"></strong><span data-out="fuelDetail"></span></div>
+        <div><small>Recarga com energia solar</small><strong data-out="solarCost"></strong><span data-out="gridCost"></span></div>
+        <div class="is-ev"><small>Economia com combustível</small><strong data-out="fuelSavings"></strong><span data-out="fuelPayback"></span></div>
+      </div>
+      <p class="sim-ev-note" data-out="evNote"></p>
+    </section>
     <p class="sim-battery sim-hidden" id="simBatteryNote">Bateria / antiapagão: o armazenamento é dimensionado conforme as cargas que você quer manter ligadas e é orçado à parte na visita técnica. Ele não está incluído nos valores acima.</p>
     <p class="sim-disclaimer"><b>Importante:</b> esta é uma estimativa, não um orçamento. Os valores consideram premissas médias da região e <span data-out="tariff"></span>. <span data-out="fioB"></span> O orçamento final depende de visita técnica gratuita, que confere telhado, sombreamento, padrão de entrada e equipamentos disponíveis.</p>
     <a class="brand-button sim-whatsapp sim-hidden" id="simWhatsapp" href="#" target="_blank" rel="noopener">Quero meu orçamento exato no WhatsApp <span>↗</span></a>

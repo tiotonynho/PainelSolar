@@ -8,7 +8,7 @@
 
 const SolarSizingEngine=require('./solar-sizing-engine');
 const PricingEngine=require('./pricing-engine');
-const {SIMULATOR_DEFAULTS,SIMULATOR_DISTRIBUTORS,SIMULATOR_REGIONS,TAX_BASES}=require('./pricing-config');
+const {SIMULATOR_DEFAULTS,SIMULATOR_EV_DEFAULTS,SIMULATOR_DISTRIBUTORS,SIMULATOR_REGIONS,TAX_BASES}=require('./pricing-config');
 
 const ROOF_TYPES=Object.freeze({
   TILE:'Telha cerâmica ou de concreto',
@@ -195,6 +195,36 @@ function companyIdentification({brand,unit,legalName,cnpj}){
   return `${brand}${unit?', '+unit:''}${operated}${cnpj?', CNPJ '+cnpj:''}`;
 }
 
+// Carro elétrico: padrões de SIMULATOR_EV_DEFAULTS sobrescritos por SIMULADOR_VE_*.
+function loadEvConfig(env,overrides={}){
+  const ev={
+    ...SIMULATOR_EV_DEFAULTS,
+    defaultKmPerMonth:envNumber(env,'SIMULADOR_VE_KM_MES',SIMULATOR_EV_DEFAULTS.defaultKmPerMonth),
+    kwhPer100Km:envNumber(env,'SIMULADOR_VE_CONSUMO_KWH_100KM',SIMULATOR_EV_DEFAULTS.kwhPer100Km),
+    chargingLossRate:envPercent(env,'SIMULADOR_VE_PERDAS_RECARGA_PCT',SIMULATOR_EV_DEFAULTS.chargingLossRate),
+    combustionKmPerLiter:envNumber(env,'SIMULADOR_VE_KM_POR_LITRO',SIMULATOR_EV_DEFAULTS.combustionKmPerLiter),
+    ...(overrides||{})
+  };
+  if(!(ev.defaultKmPerMonth>0&&ev.defaultKmPerMonth<=ev.maxKmPerMonth))throw new Error(`SIMULADOR_VE_KM_MES deve estar entre 1 e ${ev.maxKmPerMonth}.`);
+  if(!(ev.kwhPer100Km>=ev.minKwhPer100Km&&ev.kwhPer100Km<=ev.maxKwhPer100Km))throw new Error(`SIMULADOR_VE_CONSUMO_KWH_100KM deve estar entre ${ev.minKwhPer100Km} e ${ev.maxKwhPer100Km}.`);
+  if(!(ev.chargingLossRate<0.5))throw new Error('SIMULADOR_VE_PERDAS_RECARGA_PCT deve ser menor que 50.');
+  if(!(ev.combustionKmPerLiter>0))throw new Error('SIMULADOR_VE_KM_POR_LITRO deve ser maior que zero.');
+  return ev;
+}
+
+// Gasolina por praça: SIMULADOR_<PRAÇA>_GASOLINA_LITRO (ou SIMULADOR_GASOLINA_LITRO, geral)
+// e a data do levantamento em SIMULADOR_<PRAÇA>_GASOLINA_DATA. Trocar o preço sem informar
+// a data deixa a fonte como "valor configurado", sem data.
+function loadFuel(env,regionId,defaults){
+  const regional=`SIMULADOR_${regionId}_GASOLINA_LITRO`,text=name=>String(env[name]??'').trim();
+  const name=text(regional)?regional:text('SIMULADOR_GASOLINA_LITRO')?'SIMULADOR_GASOLINA_LITRO':null;
+  const date=text(`SIMULADOR_${regionId}_GASOLINA_DATA`)||text('SIMULADOR_GASOLINA_DATA');
+  if(!name)return {...defaults,date:date||defaults.date};
+  const price=envNumber(env,name,null);
+  if(!(price>0))throw new Error(`${name} deve ser maior que zero.`);
+  return {gasolinePricePerLiter:price,date,source:'valor configurado'};
+}
+
 // Lê a configuração do simulador: padrões de pricing-config sobrescritos pelo
 // ambiente (SIMULADOR_*) e, por último, por overrides explícitos (testes).
 // Kit, imposto e WhatsApp gerais (SIMULADOR_KIT_CUSTO_WP_MIN...) valem para todas
@@ -209,6 +239,7 @@ function loadSimulatorConfig(env=process.env,overrides={}){
     ...rest
   };
   if(!(shared.rateLimitPerIp>=1))throw new Error('SIMULADOR_LIMITE_POR_IP deve ser pelo menos 1.');
+  shared.ev=loadEvConfig(env,rest.ev);
   const distributors={};
   for(const [id,defaults] of Object.entries(SIMULATOR_DISTRIBUTORS))distributors[id]=loadDistributor(env,id,defaults);
   const globalKit={
@@ -234,6 +265,7 @@ function loadSimulatorConfig(env=process.env,overrides={}){
       publicLightingRate:envPercent(env,prefix+'ILUMINACAO_PUBLICA_PCT',envPercent(env,'SIMULADOR_ILUMINACAO_PUBLICA_PCT',SIMULATOR_DEFAULTS.publicLightingRate)),
       whatsappNumber:normalizeWhatsappNumber(has('WHATSAPP')?env[prefix+'WHATSAPP']:globalWhatsapp),
       company:loadCompany(env,id,defaults.company),
+      fuel:loadFuel(env,id,defaults.fuel),
       ...(regionOverrides?.[id]||{})
     };
     if(!(region.publicLightingRate<1))throw new Error(`${prefix}ILUMINACAO_PUBLICA_PCT deve ser menor que 100.`);
@@ -268,7 +300,7 @@ function resolveSimulationConfig(config,regionId,distributorId){
     tariffWithoutTaxesPerKwh:distributor.tariffWithoutTaxesPerKwh,fioBPerKwh:distributor.fioBPerKwh,fioBSource:distributor.fioBSource,
     hsp:region.hsp,monthlyHspProfile:region.monthlyHspProfile,hspSource:region.hspSource,
     kitCostPerWpMin:region.kitCostPerWpMin,kitCostPerWpMax:region.kitCostPerWpMax,taxOnPriceRate:region.taxOnPriceRate,whatsappNumber:region.whatsappNumber,
-    publicLightingRate:region.publicLightingRate,company:region.company
+    publicLightingRate:region.publicLightingRate,company:region.company,fuel:region.fuel
   };
 }
 
@@ -331,7 +363,36 @@ function validateSimulatorInput(data,config){
   }else throw fail('Informe o valor médio da conta de luz ou o consumo médio em kWh.');
   if(consumptionKwh<config.minConsumptionKwh)throw fail(`Para simular, o consumo precisa ser de pelo menos ${config.minConsumptionKwh} kWh por mês. Fale com a equipe para casos menores.`);
   if(consumptionKwh>config.maxConsumptionKwh)throw fail('Consumo acima do limite do simulador. Fale com a equipe para um estudo personalizado.');
-  return {name,phone,city,region:region.id,regionLabel:region.label,state:region.state,distributor:distributorId,outsideServiceArea:citySelected===OTHER_CITY,roofType,connectionType,connectionInformed,wantsBattery:data.wantsBattery===true,inputMode,billAmount,publicLightingDeducted,consumptionKwh};
+  const electricVehicles=validateElectricVehicles(data.electricVehicles,config.ev||loadEvConfig({}));
+  if(electricVehicles&&consumptionKwh+electricVehicles.monthlyKwh>config.maxConsumptionKwh)throw fail('Consumo com os veículos acima do limite do simulador. Fale com a equipe para um estudo personalizado.');
+  return {name,phone,city,region:region.id,regionLabel:region.label,state:region.state,distributor:distributorId,outsideServiceArea:citySelected===OTHER_CITY,roofType,connectionType,connectionInformed,wantsBattery:data.wantsBattery===true,inputMode,billAmount,publicLightingDeducted,consumptionKwh,electricVehicles};
+}
+
+// Carro elétrico (opcional): {count:1..3, kmPerMonth:[km de cada veículo], kwhPer100Km?}.
+// Ausente ou {include:false} = sem veículo. km vazio usa o padrão (1.000 km/mês).
+// Energia na tomada = km × kWh/100 km ÷ 100 × (1 + perdas de recarga).
+function validateElectricVehicles(raw,ev){
+  if(raw===undefined||raw===null||raw===false)return null;
+  if(typeof raw!=='object'||Array.isArray(raw))throw fail('Dados do carro elétrico inválidos.');
+  if(raw.include===false)return null;
+  const count=Number(raw.count??(Array.isArray(raw.kmPerMonth)?raw.kmPerMonth.length:1));
+  if(!Number.isInteger(count)||count<1||count>ev.maxVehicles)throw fail(`Informe de 1 a ${ev.maxVehicles} carros elétricos.`);
+  const list=Array.isArray(raw.kmPerMonth)?raw.kmPerMonth:[raw.kmPerMonth];
+  const kmPerMonth=[];
+  for(let index=0;index<count;index++){
+    // km é inteiro: "1.000" é mil (ponto de milhar), não 1.
+    const rawKm=String(list[index]??'').trim();
+    const km=parseNumber(/^\d{1,3}(\.\d{3})+$/.test(rawKm)?rawKm.replace(/\./g,''):rawKm);
+    if(km===null){kmPerMonth.push(ev.defaultKmPerMonth);continue;}
+    if(!finite(km)||km<1||km>ev.maxKmPerMonth)throw fail(`Informe os km rodados por mês de cada carro (até ${num(ev.maxKmPerMonth)} km).`);
+    kmPerMonth.push(Math.round(km));
+  }
+  const informed=parseNumber(raw.kwhPer100Km);
+  if(informed!==null&&(!finite(informed)||informed<ev.minKwhPer100Km||informed>ev.maxKwhPer100Km))throw fail(`O consumo do carro deve ficar entre ${ev.minKwhPer100Km} e ${ev.maxKwhPer100Km} kWh/100 km.`);
+  const kwhPer100Km=informed??ev.kwhPer100Km;
+  const totalKmPerMonth=kmPerMonth.reduce((sum,km)=>sum+km,0);
+  const monthlyKwh=totalKmPerMonth*kwhPer100Km/100*(1+ev.chargingLossRate);
+  return {count,kmPerMonth,totalKmPerMonth,kwhPer100Km,kwhPer100KmInformed:informed!==null,chargingLossRate:ev.chargingLossRate,monthlyKwh};
 }
 
 function roundDown(value,step){return Math.floor(value/step)*step;}
@@ -366,20 +427,19 @@ function calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh,consum
 
 // Cálculo puro da simulação a partir de dados já validados. Aceita a
 // configuração completa (com praças) ou a já resolvida de uma praça.
-function simulate(input,fullConfig){
-  const config=resolveSimulationConfig(fullConfig,input.region,input.distributor);
+// Dimensiona, calcula a economia na conta e a faixa de preço para um consumo mensal.
+function sizeSystem(consumptionKwh,connectionType,config){
   const sizing=SolarSizingEngine.calculateSizing({
-    monthlyConsumptionKwh:input.consumptionKwh,
-    connectionType:input.connectionType||config.connectionType,
+    monthlyConsumptionKwh:consumptionKwh,
+    connectionType,
     hsp:config.hsp,
     monthlyHspProfile:config.monthlyHspProfile,
     performanceRatio:config.performanceRatio,
     modulePowerWp:config.modulePowerWp
   });
   const monthlyGenerationKwh=sizing.estimatedMonthlyGenerationKwh;
-  const savings=calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh:sizing.compensableConsumptionKwh,consumptionKwh:input.consumptionKwh},config);
-  const monthlySavings=savings.monthlySavings;
-  const annualSavings=monthlySavings*12;
+  const savings=calculateSavings({monthlyGenerationKwh,compensableConsumptionKwh:sizing.compensableConsumptionKwh,consumptionKwh},config);
+  const annualSavings=savings.monthlySavings*12;
   let priceRange=null,paybackYears=null;
   if(config.kitCostPerWpMin!==null&&config.kitCostPerWpMax!==null){
     const minPrice=priceForKitCost(Math.round(sizing.installedDcPowerWp*config.kitCostPerWpMin*100),config);
@@ -387,11 +447,56 @@ function simulate(input,fullConfig){
     priceRange={min:roundDown(minPrice,100),max:roundUp(maxPrice,100)};
     if(annualSavings>0)paybackYears={min:priceRange.min/annualSavings,max:priceRange.max/annualSavings};
   }
+  const tiers=config.tariffTiers||[{upToKwh:Infinity,tariffPerKwh:config.tariffPerKwh}];
+  // Custo da energia na conta depois da compensação (sem disponibilidade nem iluminação pública).
+  const energyCostAfter=energyCostForKwh(consumptionKwh,tiers)-savings.monthlySavings;
+  return {sizing,monthlyGenerationKwh,savings,monthlySavings:savings.monthlySavings,annualSavings,priceRange,paybackYears,energyCostAfter,
+    summary:{consumptionKwh,installedKwp:sizing.installedDcPowerWp/1000,moduleCount:sizing.moduleCount,modulePowerWp:sizing.modulePowerWp,monthlyGenerationKwh,monthlySavings:savings.monthlySavings,priceRange}};
+}
+
+// Carro elétrico: compara o sistema só da casa com o sistema da casa + veículos e a
+// gasolina que o carro a combustão gastaria com o custo da recarga com energia solar.
+// - Gasolina = km ÷ km/L × preço do litro da praça.
+// - Recarga na rede, sem solar = quanto a conta de energia sobe com os kWh do carro (por faixa).
+// - Recarga com solar = quanto a conta (já com o sistema maior) fica acima da conta com o
+//   sistema só da casa: na prática, o Fio B dos kWh do carro (recarga à noite, energia
+//   injetada e compensada). Arredondamento de módulos pode zerar esse valor.
+// - O acréscimo de investimento (diferença das faixas) se paga com a gasolina que deixa de comprar.
+function compareElectricVehicles(input,home,total,config){
+  const ev=input.electricVehicles,fuel=config.fuel||null,tiers=config.tariffTiers||[{upToKwh:Infinity,tariffPerKwh:config.tariffPerKwh}];
+  const kmPerLiter=config.ev?.combustionKmPerLiter??SIMULATOR_EV_DEFAULTS.combustionKmPerLiter;
+  const litersPerMonth=ev.totalKmPerMonth/kmPerLiter;
+  const gasolineMonthlyCost=fuel?litersPerMonth*fuel.gasolinePricePerLiter:null;
+  const gridChargingMonthlyCost=energyCostForKwh(input.consumptionKwh+ev.monthlyKwh,tiers)-energyCostForKwh(input.consumptionKwh,tiers);
+  const solarChargingMonthlyCost=Math.max(0,total.energyCostAfter-home.energyCostAfter);
+  const monthlyFuelSavings=gasolineMonthlyCost===null?null:gasolineMonthlyCost-solarChargingMonthlyCost;
+  const extraPriceRange=home.priceRange&&total.priceRange?{min:Math.max(0,total.priceRange.min-home.priceRange.min),max:Math.max(0,total.priceRange.max-home.priceRange.max)}:null;
+  if(extraPriceRange&&extraPriceRange.max<extraPriceRange.min)[extraPriceRange.min,extraPriceRange.max]=[extraPriceRange.max,extraPriceRange.min];
+  const extraPaybackYears=extraPriceRange&&monthlyFuelSavings>0?{min:extraPriceRange.min/(monthlyFuelSavings*12),max:extraPriceRange.max/(monthlyFuelSavings*12)}:null;
+  return {
+    count:ev.count,kmPerMonth:ev.kmPerMonth,totalKmPerMonth:ev.totalKmPerMonth,kwhPer100Km:ev.kwhPer100Km,kwhPer100KmInformed:ev.kwhPer100KmInformed,
+    chargingLossRate:ev.chargingLossRate,monthlyKwh:ev.monthlyKwh,
+    homeOnly:home.summary,withVehicles:total.summary,
+    extraKwp:total.summary.installedKwp-home.summary.installedKwp,extraModules:total.summary.moduleCount-home.summary.moduleCount,extraPriceRange,
+    fuel:{kmPerLiter,litersPerMonth,gasolinePricePerLiter:fuel?.gasolinePricePerLiter??null,date:fuel?.date||'',source:fuel?.source||'',monthlyCost:gasolineMonthlyCost},
+    gridChargingMonthlyCost,solarChargingMonthlyCost,monthlyFuelSavings,annualFuelSavings:monthlyFuelSavings===null?null:monthlyFuelSavings*12,extraPaybackYears
+  };
+}
+
+function simulate(input,fullConfig){
+  const config=resolveSimulationConfig(fullConfig,input.region,input.distributor);
+  const connectionType=input.connectionType||config.connectionType;
+  const ev=input.electricVehicles||null;
+  const home=sizeSystem(input.consumptionKwh,connectionType,config);
+  const total=ev?sizeSystem(input.consumptionKwh+ev.monthlyKwh,connectionType,config):home;
+  const {sizing,monthlyGenerationKwh,savings,monthlySavings,annualSavings,priceRange,paybackYears}=total;
   return {
     inputMode:input.inputMode,
     billAmount:input.billAmount,
     publicLightingDeducted:input.publicLightingDeducted||0,
     consumptionKwh:input.consumptionKwh,
+    totalConsumptionKwh:input.consumptionKwh+(ev?ev.monthlyKwh:0),
+    electricVehicles:ev?compareElectricVehicles(input,home,total,config):null,
     tariffPerKwh:config.tariffPerKwh,
     region:config.regionId||null,
     regionLabel:config.regionLabel||null,
@@ -430,13 +535,24 @@ function summaryLines(input,result){
     `Telhado: ${ROOF_TYPES[result.roofType]}`,
     `Ligação: ${CONNECTION_TYPES[result.connectionType]}${result.connectionInformed?'':' (não informada; considerada bifásica)'}`,
     `Bateria/antiapagão: ${result.wantsBattery?'sim':'não'}`,
-    `Sistema estimado: ${num(result.installedKwp,2)} kWp (${result.moduleCount} módulos de ${result.modulePowerWp} W)`,
+    ...evSummaryLines(result.electricVehicles),
+    `Sistema estimado${result.electricVehicles?' (casa + carro)':''}: ${num(result.installedKwp,2)} kWp (${result.moduleCount} módulos de ${result.modulePowerWp} W)`,
     `Geração estimada: ${num(result.monthlyGenerationKwh)} kWh/mês`,
     `Economia estimada: ${brl(result.monthlySavings)}/mês (${brl(result.annualSavings)}/ano)${result.fioB.applied?', já descontado o Fio B':''}`
   ];
   if(result.priceRange)lines.push(`Faixa de investimento: ${brl(result.priceRange.min)} a ${brl(result.priceRange.max)}`);
   if(result.paybackYears)lines.push(`Retorno simples: ${num(result.paybackYears.min,1)} a ${num(result.paybackYears.max,1)} anos`);
   return lines;
+}
+
+function evSummaryLines(ev){
+  if(!ev)return [];
+  const home=ev.homeOnly;
+  return [
+    `Carro elétrico: ${ev.count} ${ev.count>1?'veículos':'veículo'}, ${ev.kmPerMonth.map(km=>num(km)).join(' + ')} km/mês (~${num(ev.monthlyKwh)} kWh/mês com ${num(ev.kwhPer100Km,1)} kWh/100 km${ev.kwhPer100KmInformed?' informado':''} e ${num(ev.chargingLossRate*100)}% de perdas)`,
+    `Sistema só da casa: ${num(home.installedKwp,2)} kWp (${home.moduleCount} módulos)${home.priceRange?`, ${brl(home.priceRange.min)} a ${brl(home.priceRange.max)}`:''}`,
+    ...(ev.fuel.monthlyCost!==null?[`Gasolina evitada: ~${brl(ev.fuel.monthlyCost)}/mês (${num(ev.fuel.kmPerLiter)} km/L, R$ ${num(ev.fuel.gasolinePricePerLiter,2)}/L); economia com combustível ~${brl(ev.monthlyFuelSavings)}/mês`]:[])
+  ];
 }
 
 function buildLeadNotes(input,result){
@@ -492,9 +608,10 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
       id:region.id,label:region.label,state:region.state,cities:region.cities.map(city=>city.name),
       distributor:config.distributors[region.defaultDistributor].name,tariffPerKwh:config.distributors[region.defaultDistributor].tariffPerKwh,
       priceRangeAvailable:region.kitCostPerWpMin!==null,whatsappAvailable:!!region.whatsappNumber,
-      company:publicCompany(region.company)
+      company:publicCompany(region.company),fuel:region.fuel
     }));
-    return {regions,footer:footerIdentificationText(config),cities:regions.flatMap(region=>region.cities),otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,
+    const ev=config.ev;
+    return {regions,electricVehicle:{maxVehicles:ev.maxVehicles,defaultKmPerMonth:ev.defaultKmPerMonth,maxKmPerMonth:ev.maxKmPerMonth,kwhPer100Km:ev.kwhPer100Km,minKwhPer100Km:ev.minKwhPer100Km,maxKwhPer100Km:ev.maxKwhPer100Km,chargingLossRate:ev.chargingLossRate,combustionKmPerLiter:ev.combustionKmPerLiter},footer:footerIdentificationText(config),cities:regions.flatMap(region=>region.cities),otherCity:OTHER_CITY,roofTypes:ROOF_TYPES,connectionTypes:CONNECTION_TYPES,
       fioBApplied:Object.values(config.distributors).some(item=>item.fioBPerKwh>0),
       priceRangeAvailable:regions.some(region=>region.priceRangeAvailable),whatsappAvailable:regions.some(region=>region.whatsappAvailable)};
   }
@@ -505,13 +622,14 @@ function createSimulatorService({leadService,config=loadSimulatorConfig()}){
     const responsible=config.regions[input.region].company;
     const {protocol}=leadService.create({
       name:input.name,email:'',phone:input.phone,city:input.city,state:input.state,region:input.regionLabel,company:'portico',
-      service:'Simulador solar'+(input.wantsBattery?' + bateria':''),
+      service:'Simulador solar'+(input.wantsBattery?' + bateria':'')+(input.electricVehicles?' + carro elétrico':''),
       notes:buildLeadNotes(input,result),source:'simulador',privacyAccepted:true
-    },{ip,responsibleCompany:responsible.legalName,responsibleCnpj:responsible.cnpj});
+    },{ip,responsibleCompany:responsible.legalName,responsibleCnpj:responsible.cnpj,
+      electricVehicleCount:input.electricVehicles?.count||0,electricVehicleKmPerMonth:input.electricVehicles?.totalKmPerMonth||0});
     const message=buildWhatsappMessage(input,result,protocol);
     return {protocol,simulation:result,whatsappUrl:buildWhatsappUrl(config.regions[input.region].whatsappNumber,message),whatsappMessage:message};
   }
   return {submit,publicConfig,config,privacyControllersHtml:()=>privacyControllersHtml(config),footerHtml:()=>escapeHtml(footerIdentificationText(config))};
 }
 
-module.exports={isValidCnpj,formatCnpj,companyIdentification,privacyControllersHtml,ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,calculateTariffWithTaxes,energyCostForKwh,kwhForEnergyCost,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
+module.exports={validateElectricVehicles,isValidCnpj,formatCnpj,companyIdentification,privacyControllersHtml,ROOF_TYPES,OTHER_CITY,CONNECTION_TYPES,calculateSavings,calculateFioBPerKwh,calculateTariffWithTaxes,energyCostForKwh,kwhForEnergyCost,loadSimulatorConfig,resolveSimulationConfig,validateSimulatorInput,simulate,buildWhatsappMessage,buildWhatsappUrl,buildLeadNotes,createRateLimiter,createSimulatorService,normalizePhone};
