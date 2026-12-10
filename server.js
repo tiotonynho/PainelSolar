@@ -14,10 +14,11 @@ const {normalizeProcurementResult,PRICING_SOURCES,SELECTION_MODES}=require('./pr
 const {createDiagnosticService}=require('./diagnostic-service');
 const {createLeadService}=require('./leads-service');
 const {createSimulatorService,loadSimulatorConfig,createRateLimiter}=require('./simulator-service');
+const {createReviewsService,pickRegion:pickReviewsRegion}=require('./reviews-service');
 const {createProxyTrust,isHttpsRequest,applySecurityHeaders,parsePublicFeatures,fileAllowed}=require('./http-security');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const textValue=value=>typeof value==='string'&&value.trim();
-function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch,simulatorConfig,trustProxy=process.env.TRUST_PROXY,publicFeatures=process.env.PUBLIC_FEATURES}={}){
+function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch,simulatorConfig,trustProxy=process.env.TRUST_PROXY,publicFeatures=process.env.PUBLIC_FEATURES,reviewsFile}={}){
   const proxy=createProxyTrust(trustProxy);
   const features=parsePublicFeatures(publicFeatures);
   const clientIp=req=>proxy.clientIp(req);
@@ -31,6 +32,8 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
   db.exec('CREATE INDEX IF NOT EXISTS records_owner ON records(owner_id)');
   const leadService=createLeadService(db);
   const simulatorService=createSimulatorService({leadService,config:simulatorConfig||loadSimulatorConfig()});
+  // Avaliações do Google no simulador: arquivo local (SIMULADOR_AVALIACOES_ARQUIVO), sem chamar o Google.
+  const reviewsService=createReviewsService(reviewsFile?{file:reviewsFile}:{});
   const read=id=>{const row=db.prepare('SELECT body FROM records WHERE id=?').get(id);return row?JSON.parse(row.body):null;};
   const save=r=>db.prepare('UPDATE records SET body=? WHERE id=?').run(JSON.stringify(r),r.id);
   const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -169,6 +172,14 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
       }
       if(route==='/api/public/simulador/config'&&req.method==='GET'){
         return reply(200,simulatorService.publicConfig());
+      }
+      // ?praca=SC|MG: avaliações da praça; sem avaliações próprias (ou sem praça), as de MG com rótulo.
+      if(route==='/api/public/simulador/avaliacoes'&&req.method==='GET'){
+        const data=reviewsService.current(),picked=pickReviewsRegion(data,String(url.searchParams.get('praca')||'').toUpperCase());
+        if(!picked)throw notFound();
+        res.setHeader('Cache-Control','public, max-age=300');
+        const {region,foreign,label,company,rating,total,googleUrl,reviews}=picked;
+        return reply(200,{region,foreign,label,company,rating,total,googleUrl,reviews,source:data.source,updatedAt:data.updatedAt});
       }
       if(route==='/api/public/simulador'&&req.method==='POST'){
         const data=await body(req,10000);

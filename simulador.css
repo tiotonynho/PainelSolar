@@ -69,7 +69,29 @@
 .sim-compare small,.sim-fuel small{display:block;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 .sim-compare strong,.sim-fuel strong{display:block;font:800 19px Manrope,sans-serif;margin:4px 0 2px;color:var(--ink)}
 .sim-compare span,.sim-fuel span{display:block;font-size:12px;color:#52635a;line-height:1.45}
+/* Avaliações do Google: rolagem lateral no celular, grade no computador. */
+.sim-reviews{min-width:0}
+.sim-reviews h2{font-size:clamp(22px,6vw,32px);letter-spacing:-.04em;line-height:1.15;margin:10px 0 10px}
+.sim-reviews-label{font-size:12.5px;line-height:1.5;color:#33463d;background:#eef5f1;border-radius:10px;padding:8px 12px;margin:0 0 10px}
+.sim-reviews-summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-bottom:14px}
+.sim-reviews-summary strong{font-size:14px;color:var(--ink)}
+.sim-stars{position:relative;display:inline-block;font-size:20px;line-height:1;letter-spacing:2px;color:#d6ddd8}
+.sim-stars:before{content:'★★★★★'}
+.sim-stars-fill{position:absolute;left:0;top:0;overflow:hidden;white-space:nowrap;color:#f4b400;width:100%}
+.sim-stars-fill:before{content:'★★★★★'}
+.sim-reviews-list{list-style:none;margin:0 -18px;padding:2px 18px 10px;display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scroll-padding-inline:18px;align-items:flex-start}
+.sim-review{flex:0 0 82%;scroll-snap-align:start;background:#f8faf7;border:1px solid #e3ece0;border-radius:12px;padding:12px 14px}
+.sim-review-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:12px;color:var(--muted)}
+.sim-review-head strong{font-size:13.5px;color:var(--ink)}
+.sim-review-stars{color:#f4b400;letter-spacing:1px;font-size:13px}
+.sim-review-text{margin:8px 0 0;font-size:13.5px;line-height:1.55;color:#33463d;white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;line-clamp:5;overflow:hidden}
+.sim-review-text.is-open{display:block;-webkit-line-clamp:unset;line-clamp:none}
+.sim-review-more{background:none;border:0;padding:4px 0 0;color:var(--green);font:700 12.5px 'DM Sans',sans-serif;text-decoration:underline;cursor:pointer}
+.sim-reviews-all{display:inline-block;margin-top:6px;color:var(--green);font-weight:700;font-size:14px;text-decoration:underline}
+.sim-reviews-all span{text-decoration:none;display:inline-block}
 @media(min-width:720px){
+  .sim-reviews-list{display:grid;grid-template-columns:1fr 1fr;overflow:visible;margin:0;padding:0;align-items:stretch}
+  .sim-review{flex:none}
   .sim-header{padding:40px clamp(22px,8vw,110px) 90px}
   .sim-card{padding:34px}
   .sim-card fieldset{grid-template-columns:1fr 1fr}

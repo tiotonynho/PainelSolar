@@ -1,0 +1,27 @@
+{
+  "exemplo": true,
+  "atualizado_em": "2026-12-10",
+  "fonte": "Google (Perfil da Empresa)",
+  "pracas": {
+    "MG": {
+      "empresa": "Pórtico Solar Energy (Alfenas, MG)",
+      "nota_media": 4.9,
+      "total": 16,
+      "link_google": "https://maps.google.com/maps?cid=12757566606551077487",
+      "link_avaliar": "https://search.google.com/local/writereview?placeid=ChIJVRGmIlX0tZQRb9LcdTz7C7E",
+      "avaliacoes": [
+        {"autor": "Nome S.", "estrelas": 5, "data": "2023-11-20", "texto": "Texto da avaliação copiado do Google, sem alterar."},
+        {"autor": "Nome S.", "estrelas": 5, "data": "2022-11-13", "texto": "Texto da avaliação copiado do Google, sem alterar."},
+        {"autor": "Nome S.", "estrelas": 5, "data": "2022-11-08", "texto": "Texto da avaliação copiado do Google, sem alterar."}
+      ]
+    },
+    "SC": {
+      "empresa": "Pórtico Solar Energy, unidade SC (GoTex IT)",
+      "nota_media": null,
+      "total": 0,
+      "link_google": "https://maps.google.com/maps?cid=11714075859751790460",
+      "link_avaliar": "https://search.google.com/local/writereview?placeid=ChIJ0QCK-LkQkEARfOd7PO7BkKI",
+      "avaliacoes": []
+    }
+  }
+}
