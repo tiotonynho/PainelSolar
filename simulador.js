@@ -164,6 +164,56 @@
     out('evNote').textContent=`Estimativa: compara com um carro a gasolina de ${num(f.kmPerLiter)} km/L e considera a recarga em casa. O consumo real depende do modelo, do trajeto e do jeito de dirigir; o preço da gasolina muda toda semana.`;
   }
 
+  // Avaliações do Google (arquivo no servidor; o navegador não fala com o Google).
+  // Praça sem avaliações próprias (ou sem praça escolhida) recebe as de MG, com rótulo.
+  // Todo texto do cliente entra por textContent.
+  const reviewsBox=$('#simReviews'),reviewsCache=new Map();
+  let reviewsRequest=0;
+  function loadReviews(){
+    const region=form.elements.region.value,ticket=++reviewsRequest;
+    if(!reviewsCache.has(region))reviewsCache.set(region,fetch('/api/public/simulador/avaliacoes?praca='+encodeURIComponent(region)).then(response=>response.ok?response.json():null).catch(()=>null));
+    reviewsCache.get(region).then(data=>{if(ticket===reviewsRequest)renderReviews(data);});
+  }
+  function renderReviews(data){
+    if(!data||!Array.isArray(data.reviews)||!data.reviews.length){reviewsBox.classList.add('sim-hidden');return;}
+    const label=$('#simReviewsLabel');
+    label.textContent=data.foreign?data.label:'';
+    label.classList.toggle('sim-hidden',!data.foreign);
+    const stars=$('#simReviewsStars'),score=$('#simReviewsScore');
+    const total=`${num(data.total)} ${data.total===1?'avaliação':'avaliações'} no Google`;
+    stars.classList.toggle('sim-hidden',data.rating===null);
+    if(data.rating!==null){
+      stars.setAttribute('aria-label',`Nota ${num(data.rating,1)} de 5`);
+      stars.firstElementChild.style.width=`${data.rating/5*100}%`;
+    }
+    score.textContent=data.rating!==null?`${num(data.rating,1)} de 5, ${total}`:total;
+    $('#simReviewsList').replaceChildren(...data.reviews.map(review=>{
+      const item=document.createElement('li'),head=document.createElement('div'),author=document.createElement('strong'),meta=document.createElement('span'),text=document.createElement('p');
+      const stars=document.createElement('span');
+      stars.className='sim-review-stars';stars.setAttribute('role','img');stars.setAttribute('aria-label',`${review.stars} de 5 estrelas`);
+      stars.textContent='★'.repeat(review.stars)+'☆'.repeat(5-review.stars);
+      author.textContent=review.author;
+      meta.textContent=review.monthYear;
+      head.className='sim-review-head';head.append(author,stars,meta);
+      text.className='sim-review-text';text.textContent=review.text;
+      item.className='sim-review';item.append(head,text);
+      return item;
+    }));
+    const all=$('#simReviewsAll');
+    if(data.googleUrl){all.href=data.googleUrl;all.classList.remove('sim-hidden');}else all.classList.add('sim-hidden');
+    reviewsBox.classList.remove('sim-hidden');
+    // Textos longos ficam recolhidos em poucas linhas, com "Ler mais".
+    for(const text of reviewsBox.querySelectorAll('.sim-review-text')){
+      if(text.scrollHeight<=text.clientHeight+1)continue;
+      const more=document.createElement('button');
+      more.type='button';more.className='sim-review-more';more.textContent='Ler mais';more.setAttribute('aria-expanded','false');
+      more.addEventListener('click',()=>{const open=text.classList.toggle('is-open');more.textContent=open?'Ler menos':'Ler mais';more.setAttribute('aria-expanded',String(open));});
+      text.after(more);
+    }
+  }
+  form.elements.region.addEventListener('change',loadReviews);
+  loadReviews();
+
   $('#simAgain').addEventListener('click',()=>{
     result.classList.add('sim-hidden');
     form.classList.remove('sim-hidden');

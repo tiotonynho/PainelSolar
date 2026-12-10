@@ -37,6 +37,7 @@ Os valores são estimativas de dezembro de 2026. Confira o preço na hora de con
 | `criar-admin.js` | Cria a conta administradora no servidor |
 | `gerar-pacote.js` | Gera, neste computador, o pacote .zip do projeto (sem `.env`, `.data/` e `node_modules`) |
 | `producao.env.example` | Modelo da configuração de produção (sem senhas nem segredos) |
+| `avaliacoes.example.json` | Modelo do arquivo de avaliações do Google mostradas no simulador (os textos reais ficam só no servidor) |
 
 ## Passo 1 — Contratar o servidor
 
@@ -221,6 +222,19 @@ O instalador já configurou o Caddy com o domínio de `PUBLIC_URL`. Com o DNS j�
 - Forma (b): gere um novo pacote (`node deploy/gerar-pacote.js`), envie com `scp` e rode `solarpro-atualizar /root/solarpro-NOVO.zip`.
 
 O script guarda as 3 últimas versões em `/opt/solarpro/releases`. Se o site não responder depois de reiniciar, ele volta sozinho para a versão anterior.
+
+## Avaliações do Google no simulador
+
+O simulador mostra avaliações de clientes copiadas do Google, lidas do arquivo `/var/lib/solarpro/avaliacoes.json` (variável `SIMULADOR_AVALIACOES_ARQUIVO`). Sem esse arquivo a seção simplesmente não aparece. Na primeira vez:
+
+```bash
+cp /opt/solarpro/app/deploy/avaliacoes.example.json /var/lib/solarpro/avaliacoes.json
+nano /var/lib/solarpro/avaliacoes.json   # apague a linha "exemplo": true e cole os textos reais
+chown solarpro:solarpro /var/lib/solarpro/avaliacoes.json && chmod 640 /var/lib/solarpro/avaliacoes.json
+node -e "JSON.parse(require('fs').readFileSync('/var/lib/solarpro/avaliacoes.json','utf8'))" && echo JSON ok
+```
+
+Para atualizar depois (nova avaliação, nova nota média ou total), edite o mesmo arquivo: o site relê sozinho, sem reiniciar. Se o JSON ficar inválido a seção some e o motivo aparece em `journalctl -u solarpro`. Detalhes do formato em "Avaliações do Google" no README principal.
 
 ## Backups
 

@@ -93,6 +93,50 @@ SIMULADOR_MG_CIDADES=Alfenas, Machado, Três Pontas, Varginha, Poços de Caldas=
 
 A mesma cidade não pode estar nas duas praças.
 
+### Avaliações do Google
+
+Abaixo do formulário (e, depois de simular, logo abaixo do resultado) a página mostra o bloco **"O que nossos clientes dizem no Google"**: a nota média com estrelas e o total ("4,9 de 5, 16 avaliações no Google"), até 6 avaliações com texto, das mais recentes para as mais antigas (nome abreviado, estrelas e mês/ano), e o link "Ver todas no Google". No celular os cartões rolam para o lado e textos longos ficam recolhidos com "Ler mais".
+
+- **Sem Google ao vivo.** Nem o navegador nem o servidor consultam o Google, e não há chave de API. Os textos ficam num arquivo JSON **fora do repositório**, lido pelo servidor (`reviews-service.js`), guardado em memória e relido quando o arquivo muda. Caminho: `SIMULADOR_AVALIACOES_ARQUIVO` (padrão `/var/lib/solarpro/avaliacoes.json`). A página busca `GET /api/public/simulador/avaliacoes?praca=SC|MG`.
+- **Por praça.** Em MG aparecem as avaliações de MG. Em SC, enquanto a praça SC não tiver avaliações com texto, aparecem as de MG com o rótulo "Avaliações da Pórtico Solar Energy em Alfenas (MG)", para não parecer que são de clientes de SC. Sem região escolhida, as de MG com o mesmo rótulo.
+- **Sem arquivo, sem seção.** Arquivo ausente, JSON inválido, sem nenhuma avaliação com texto ou marcado com `"exemplo": true`: a rota responde 404 e a seção não aparece. O motivo vai para o log do serviço (`journalctl -u solarpro`).
+- **Segurança.** O texto entra na página só como texto (`textContent`), nunca como HTML. Links aceitos só com `https` em domínios do Google. O nome é reduzido a primeiro nome e inicial do sobrenome ("Maria Aparecida Souza" vira "Maria S.").
+
+Formato (modelo em `deploy/avaliacoes.example.json`):
+
+```json
+{
+  "atualizado_em": "2026-12-10",
+  "fonte": "Google (Perfil da Empresa)",
+  "pracas": {
+    "MG": {
+      "empresa": "Pórtico Solar Energy (Alfenas, MG)",
+      "nota_media": 4.9,
+      "total": 16,
+      "link_google": "https://maps.google.com/maps?cid=...",
+      "link_avaliar": "https://search.google.com/local/writereview?placeid=...",
+      "avaliacoes": [
+        {"autor": "Carlos D.", "estrelas": 5, "data": "2023-11-20", "texto": "Texto copiado do Google"}
+      ]
+    },
+    "SC": {"empresa": "...", "nota_media": null, "total": 0, "link_google": "...", "link_avaliar": "...", "avaliacoes": []}
+  }
+}
+```
+
+`nota_media` e `total` são os números que o Google mostra no perfil (atualize junto com os textos); `data` é `AAAA-MM-DD`; `estrelas` de 1 a 5. Avaliações sem texto ou com data ou nota inválida são ignoradas. `link_avaliar` fica guardado para uso futuro (pedir avaliação ao cliente) e não é exibido. Opcional: `"rotulo"` numa praça troca o texto do rótulo. Copie os textos como estão no Google, sem editar, e só de avaliações reais.
+
+**Como atualizar** (no servidor, sem reiniciar):
+
+```bash
+nano /var/lib/solarpro/avaliacoes.json      # na primeira vez: cp /opt/solarpro/app/deploy/avaliacoes.example.json /var/lib/solarpro/avaliacoes.json
+chown solarpro:solarpro /var/lib/solarpro/avaliacoes.json && chmod 640 /var/lib/solarpro/avaliacoes.json
+node -e "JSON.parse(require('fs').readFileSync('/var/lib/solarpro/avaliacoes.json','utf8'))" && echo JSON ok
+curl -s 'http://127.0.0.1:8080/api/public/simulador/avaliacoes?praca=MG' | head -c 300
+```
+
+Na primeira vez, apague a linha `"exemplo": true` do modelo e troque os textos de exemplo pelos reais; enquanto ela existir, nada aparece. O navegador pode guardar a resposta por até 5 minutos. Quando a unidade de SC tiver avaliações, preencha `pracas.SC` do mesmo jeito: a página passa a mostrar as de SC para quem escolher SC.
+
 ### Empresa responsável por praça
 
 O dono tem duas empresas. Em SC, o simulador anuncia a marca **Pórtico Solar Energy**, mas quem atende e assina os contratos é a **GoTex IT Ltda**. Pelo Código de Defesa do Consumidor, o cliente sabe quem é o fornecedor desde o primeiro contato. A identificação fica em `company`, em cada praça de `SIMULATOR_REGIONS`:
@@ -216,6 +260,7 @@ Gerais:
 - `SIMULADOR_LIMITE_POR_IP` — simulações por IP a cada 15 minutos (padrão 8).
 - `SIMULADOR_VE_KM_MES`, `SIMULADOR_VE_CONSUMO_KWH_100KM`, `SIMULADOR_VE_PERDAS_RECARGA_PCT`, `SIMULADOR_VE_KM_POR_LITRO` — carro elétrico (padrões 1.000, 16, 10 e 11; veja "Carro elétrico").
 - `SIMULADOR_GASOLINA_LITRO`, `SIMULADOR_GASOLINA_DATA`, `SIMULADOR_GASOLINA_FONTE` (ou com `SC_`/`MG_`, por praça) — preço da gasolina comum, data e fonte do levantamento (ANP).
+- `SIMULADOR_AVALIACOES_ARQUIVO` — arquivo JSON com as avaliações do Google (padrão `/var/lib/solarpro/avaliacoes.json`; veja "Avaliações do Google"). Ausente ou inválido: a seção não aparece.
 
 O servidor não lê `.env` sozinho. Copie `.env.example` para `.env`, preencha e rode:
 
@@ -312,4 +357,4 @@ A publicação e a contratação de serviços externos não foram realizadas.
 node --test tests/*.test.js
 ```
 
-Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp, empresa responsável por praça e CNPJ) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP, a empresa responsável no lead e o controlador dos dados em `/privacidade`; e o carro elétrico (padrões, validação, sistema só da casa × casa + carro, gasolina evitada, gravação no lead e filtro do painel).
+Os testes verificam preenchimento do modelo, sistemas híbridos, autenticação, aceite, concorrência, revisão, bloqueio de assinatura desatualizada, imutabilidade após assinatura e persistência após reiniciar. `tests/simulator.test.js` cobre o cálculo do simulador público (conversão da conta, dimensionamento, faixa de preço, validação, mensagem do WhatsApp, empresa responsável por praça e CNPJ) e a rota que grava o lead com origem `simulador`, incluindo o limite por IP, a empresa responsável no lead e o controlador dos dados em `/privacidade`; e o carro elétrico (padrões, validação, sistema só da casa × casa + carro, gasolina evitada, gravação no lead e filtro do painel). `tests/reviews.test.js` cobre as avaliações do Google: leitura do arquivo, cache e releitura, ordem, limite, nomes abreviados, links só do Google, praça SC usando as de MG com rótulo e a rota pública.
