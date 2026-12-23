@@ -173,7 +173,7 @@ Confira principalmente:
 - `PUBLIC_URL=https://painelsolarbr.com.br`: o domínio do site. É o único lugar onde ele é definido. Se um dia mudar, rode `bash /opt/solarpro/app/deploy/configurar-caddy.sh` e `systemctl restart solarpro`.
 - `PUBLIC_FEATURES=simulador`: deixa público só o simulador (a raiz `/` leva para `/simular`). Para enviar **links de proposta e contrato** aos clientes por este servidor, troque por `PUBLIC_FEATURES=simulador,cliente`.
 
-Para salvar no `nano`: `Ctrl+O`, `Enter`, depois `Ctrl+X` para sair. Não há senhas neste arquivo.
+Para salvar no `nano`: `Ctrl+O`, `Enter`, depois `Ctrl+X` para sair. As únicas chaves deste arquivo são as do aviso de lead novo (Resend e CallMeBot), que podem ser preenchidas depois: veja "Aviso de lead novo" mais abaixo.
 
 ## Passo 7 — Instalar a versão do site
 
@@ -205,7 +205,7 @@ O instalador já configurou o Caddy com o domínio de `PUBLIC_URL`. Com o DNS j�
 
 1. `https://painelsolarbr.com.br` abre o simulador (a raiz leva direto para `/simular`). O link da bio do Instagram é `https://painelsolarbr.com.br/simular`, ou só o domínio.
 2. Faça uma simulação com seus dados: aparecem a faixa de preço e o botão do WhatsApp, que abre a conversa com a mensagem pronta.
-3. Entre em `https://painelsolarbr.com.br/app` com o administrador: a simulação aparece em **Leads** com a origem "simulador".
+3. Entre em `https://painelsolarbr.com.br/app` com o administrador: a simulação aparece em **Leads** com a origem "simulador". Se o aviso de lead novo já estiver configurado, chegam também o email e o WhatsApp.
 4. `http://painelsolarbr.com.br` (sem o "s") deve mudar sozinho para `https://`.
 5. `https://www.painelsolarbr.com.br/simular` deve mudar sozinho para `https://painelsolarbr.com.br/simular`.
 6. `https://painelsolarbr.com.br/portico-solar` deve mostrar "Não encontrado", porque essa página não está publicada.
@@ -235,6 +235,83 @@ node -e "JSON.parse(require('fs').readFileSync('/var/lib/solarpro/avaliacoes.jso
 ```
 
 Para atualizar depois (nova avaliação, nova nota média ou total), edite o mesmo arquivo: o site relê sozinho, sem reiniciar. Se o JSON ficar inválido a seção some e o motivo aparece em `journalctl -u solarpro`. Detalhes do formato em "Avaliações do Google" no README principal.
+
+## Aviso de lead novo (email e WhatsApp)
+
+A cada lead novo (simulação ou formulário), o site manda um aviso com protocolo, nome, telefone, cidade, praça, serviço e o link do painel:
+
+- **email**, pelo Resend, para `NOTIFICACAO_EMAIL_PARA` (no modelo: gotextecnologia@gmail.com);
+- **WhatsApp**, pelo CallMeBot: lead de **SC** vai para (48) 9 9160-1152, de **MG** para (35) 9 8409-2508, e um lead sem praça vai para os dois.
+
+O aviso só sai **depois** de o lead estar gravado e não atrasa a resposta ao cliente. Se o Resend ou o CallMeBot falharem, o lead continua no painel e o erro fica em `journalctl -u solarpro`. Um canal com a chave vazia fica desligado, por isso pode ligar um de cada vez.
+
+Os dois serviços são grátis: o Resend até 3.000 emails por mês e o CallMeBot sem limite fixo. O CallMeBot **não é oficial**: pode ficar fora do ar sem aviso, e por isso o email serve de rede de segurança. Ele recebe o nome e o telefone do cliente, e não tem nenhum acesso ao seu WhatsApp (só envia mensagens para o seu número).
+
+### 1. Criar a conta no Resend
+
+1. Entre em [resend.com](https://resend.com) e crie a conta (pode ser com o Google). O plano **Free** basta.
+2. Menu **Domains** → **Add Domain**: escreva `painelsolarbr.com.br` e, em *Region*, escolha **São Paulo (sa-east-1)** se aparecer.
+3. O Resend mostra uma lista de registos DNS (normalmente um **MX** e um **TXT** em `send`, um **TXT** em `resend._domainkey` e, opcional, um **TXT** em `_dmarc`). Deixe essa página aberta.
+
+### 2. Verificar o domínio no Registro.br
+
+1. Entre em [registro.br](https://registro.br) → **painelsolarbr.com.br** → **DNS** → **Editar zona**.
+2. Para cada registo do Resend clique em **Nova entrada** e copie exatamente o **Tipo**, o **Nome** e o **Valor** (no MX, também a prioridade, normalmente `10`). No campo Nome do Registro.br escreva só a parte antes do domínio, por exemplo `send` ou `resend._domainkey`.
+3. **Não apague nem altere** as entradas `A` do site (passo 2) nem outras que já existam. Salve a zona.
+4. Volte ao Resend e clique em **Verify DNS Records**. Pode levar de alguns minutos a algumas horas. Quando o domínio aparecer como **Verified**, siga em frente.
+5. Menu **API Keys** → **Create API Key**: nome `painelsolar`, permissão **Sending access**, domínio `painelsolarbr.com.br`. Copie a chave (começa com `re_`). Ela só aparece uma vez.
+
+### 3. Ativar o CallMeBot em cada celular
+
+Repita em **cada um** dos dois celulares, o de SC (48) 9 9160-1152 e o de MG (35) 9 8409-2508:
+
+1. Abra [callmebot.com/blog/free-api-whatsapp-messages](https://www.callmebot.com/blog/free-api-whatsapp-messages/) e guarde nos contactos o número do bot indicado lá (ele muda de vez em quando, por isso use sempre o da página).
+2. No WhatsApp desse celular, envie para esse contacto a mensagem: `I allow callmebot to send me messages`
+3. Em poucos minutos chega a resposta com a sua **apikey** (um número). Anote-a: a do celular de SC e a do de MG são diferentes.
+
+### 4. Pôr as chaves no servidor
+
+```bash
+nano /etc/solarpro/solarpro.env
+```
+
+No fim do arquivo fica o bloco `# ---- Aviso de lead novo` (num servidor instalado antes desta versão ele não existe: copie-o de `/opt/solarpro/app/deploy/producao.env.example` e cole no fim). Preencha:
+
+```ini
+RESEND_API_KEY=re_xxxxxxxxxxxxxxxx
+NOTIFICACAO_EMAIL_PARA=gotextecnologia@gmail.com
+NOTIFICACAO_EMAIL_DE=Painel Solar <leads@painelsolarbr.com.br>
+CALLMEBOT_APIKEY_SC=1234567
+CALLMEBOT_APIKEY_MG=7654321
+```
+
+Sem aspas e sem espaços ao redor do `=`. `NOTIFICACAO_WHATSAPP_SC` e `NOTIFICACAO_WHATSAPP_MG` podem ficar vazios: usam os mesmos números de `SIMULADOR_SC_WHATSAPP` e `SIMULADOR_MG_WHATSAPP`. Salve (`Ctrl+O`, `Enter`, `Ctrl+X`) e confira que o arquivo continua protegido:
+
+```bash
+chown root:solarpro /etc/solarpro/solarpro.env && chmod 640 /etc/solarpro/solarpro.env
+```
+
+### 5. Reiniciar e testar
+
+```bash
+systemctl restart solarpro
+systemctl status solarpro --no-pager
+```
+
+Faça uma simulação em `https://painelsolarbr.com.br/simular`, com uma cidade de cada praça. Em menos de um minuto devem chegar o email e o WhatsApp da praça certa. Na primeira vez, o email pode cair no **Spam** do Gmail: marque-o como "Não é spam". Se não chegar nada:
+
+```bash
+journalctl -u solarpro -n 50 --no-pager | grep "aviso de lead"
+```
+
+| Mensagem no log | O que fazer |
+| --- | --- |
+| `email falhou ... Resend respondeu 401` ou `403` | `RESEND_API_KEY` errada, domínio ainda não verificado no Resend, ou `NOTIFICACAO_EMAIL_DE` com outro domínio. Veja o motivo em resend.com → **Logs** |
+| `email falhou ... Resend respondeu 422` | `NOTIFICACAO_EMAIL_PARA` ou `NOTIFICACAO_EMAIL_DE` mal escrito |
+| `whatsapp SC falhou ...` (ou `MG`) | Apikey errada para esse celular, ou o CallMeBot está fora do ar. O lead está no painel |
+| Nenhuma linha e nada chega | Variáveis vazias ou o serviço não foi reiniciado |
+
+Para desligar um canal, apague a chave dele e reinicie.
 
 ## Backups
 

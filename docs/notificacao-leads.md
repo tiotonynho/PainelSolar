@@ -1,6 +1,6 @@
 # Notificação de lead novo (email e WhatsApp): investigação e proposta
 
-Estado: **proposta, nada implementado**. Data: 23/12/2026.
+Estado: **fase 1 implementada** (Resend + CallMeBot) em `lead-notifier.js`, com testes em `tests/lead-notifier.test.js` e guia do dono em `deploy/README.md` ("Aviso de lead novo"). A fase 2 (Cloud API da Meta) ainda não foi feita: entra como outro transporte em `whatsappTransports`, escolhido por `WHATSAPP_TRANSPORTE`. Proposta original: 23/12/2026.
 
 ## 1. A aplicação hoje
 
