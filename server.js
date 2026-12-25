@@ -241,7 +241,10 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
         const user=auth.requireUser(req);
         const requireAdmin=()=>{if(user.role!=='admin')throw fail('Acesso exclusivo do administrador.',403);};
         if(route==='/api/admin/leads'&&req.method==='GET'){
-          return reply(200,leadService.list(user,{status:url.searchParams.get('status'),company:url.searchParams.get('company'),q:url.searchParams.get('q'),electricVehicle:url.searchParams.get('ev'),page:url.searchParams.get('page'),pageSize:url.searchParams.get('pageSize')}));
+          return reply(200,leadService.list(user,{status:url.searchParams.get('status'),company:url.searchParams.get('company'),q:url.searchParams.get('q'),electricVehicle:url.searchParams.get('ev'),cleanup:url.searchParams.get('cleanup'),page:url.searchParams.get('page'),pageSize:url.searchParams.get('pageSize')}));
+        }
+        if(route==='/api/admin/leads'&&req.method==='DELETE'){
+          requireAdmin();return reply(200,leadService.remove((await body(req,20000)).ids,user));
         }
         const leadMatch=route.match(/^\/api\/admin\/leads\/([A-Za-z0-9-]+)$/);
         if(leadMatch&&req.method==='GET')return reply(200,leadService.get(leadMatch[1],user));
