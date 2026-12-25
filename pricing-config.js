@@ -210,5 +210,19 @@ const SIMULATOR_REGIONS = Object.freeze({
   })
 });
 
-return {PRICING_CONFIG, PRICING_MODES, TAX_BASES, COMMISSION_BASES, FREIGHT_STATUSES, SIMULATOR_DEFAULTS, SIMULATOR_EV_DEFAULTS, SIMULATOR_DISTRIBUTORS, SIMULATOR_REGIONS};
+// Rodapé da última página da proposta (painel, PDF impresso e link do cliente).
+// Região pela UF do cliente (proposal.state): SC → SC; qualquer outra ou vazia → MG.
+// Telefones = SIMULADOR_SC_WHATSAPP / SIMULADOR_MG_WHATSAPP (deploy/producao.env.example);
+// ponytail: repetidos aqui porque a proposta é montada no navegador, sem acesso ao env do servidor.
+const PROPOSAL_FOOTER = Object.freeze({
+  email: 'gotextecnologia@gmail.com',
+  MG: Object.freeze({company: 'Pórtico Solar Energy - Alfenas-MG', phone: '(35) 98409-2508'}),
+  SC: Object.freeze({company: 'GoTex Tecnologia e Infraestrutura - Biguaçu-SC', phone: '(48) 99160-1152'})
+});
+function proposalFooter(state){
+  const region = PROPOSAL_FOOTER[String(state || '').trim().toUpperCase() === 'SC' ? 'SC' : 'MG'];
+  return {company: region.company, contact: PROPOSAL_FOOTER.email + ' • ' + region.phone};
+}
+
+return {PROPOSAL_FOOTER, proposalFooter, PRICING_CONFIG, PRICING_MODES, TAX_BASES, COMMISSION_BASES, FREIGHT_STATUSES, SIMULATOR_DEFAULTS, SIMULATOR_EV_DEFAULTS, SIMULATOR_DISTRIBUTORS, SIMULATOR_REGIONS};
 });
