@@ -13,12 +13,13 @@ const {priceProposal}=require('./proposal-pricing-service');
 const {normalizeProcurementResult,PRICING_SOURCES,SELECTION_MODES}=require('./procurement-pricing-bridge');
 const {createDiagnosticService}=require('./diagnostic-service');
 const {createLeadService}=require('./leads-service');
+const {createLeadNotifier}=require('./lead-notifier');
 const {createSimulatorService,loadSimulatorConfig,createRateLimiter}=require('./simulator-service');
 const {createReviewsService,pickRegion:pickReviewsRegion}=require('./reviews-service');
 const {createProxyTrust,isHttpsRequest,applySecurityHeaders,parsePublicFeatures,fileAllowed}=require('./http-security');
 const hash=value=>crypto.createHash('sha256').update(value).digest('hex');
 const textValue=value=>typeof value==='string'&&value.trim();
-function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch,simulatorConfig,trustProxy=process.env.TRUST_PROXY,publicFeatures=process.env.PUBLIC_FEATURES,reviewsFile}={}){
+function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.env.PUBLIC_URL,fetchImpl=fetch,simulatorConfig,trustProxy=process.env.TRUST_PROXY,publicFeatures=process.env.PUBLIC_FEATURES,reviewsFile,leadNotifier=createLeadNotifier()}={}){
   const proxy=createProxyTrust(trustProxy);
   const features=parsePublicFeatures(publicFeatures);
   const clientIp=req=>proxy.clientIp(req);
@@ -30,7 +31,7 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
   db.exec('CREATE TABLE IF NOT EXISTS solar_hsp_cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL)');
   if(!db.prepare('PRAGMA table_info(records)').all().some(column=>column.name==='owner_id'))db.exec('ALTER TABLE records ADD COLUMN owner_id TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS records_owner ON records(owner_id)');
-  const leadService=createLeadService(db);
+  const leadService=createLeadService(db,{notifier:leadNotifier});
   const simulatorService=createSimulatorService({leadService,config:simulatorConfig||loadSimulatorConfig()});
   // Avaliações do Google no simulador: arquivo local (SIMULADOR_AVALIACOES_ARQUIVO), sem chamar o Google.
   const reviewsService=createReviewsService(reviewsFile?{file:reviewsFile}:{});

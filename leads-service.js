@@ -3,7 +3,8 @@ const crypto=require('node:crypto');
 const LEAD_STATUSES=['NEW','CONTACTED','QUALIFIED','PROPOSAL_SENT','WON','LOST'];
 const COMPANIES=['portico','gotex'];
 
-function createLeadService(db){
+// notifier: opcional (lead-notifier.js). Avisa do lead novo depois de gravado, sem atrasar a resposta.
+function createLeadService(db,{notifier}={}){
   db.exec('CREATE TABLE IF NOT EXISTS leads (id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL,phone TEXT,city TEXT NOT NULL,state TEXT,company TEXT NOT NULL DEFAULT \'portico\',service TEXT,notes TEXT,source TEXT,protocol TEXT,created_at INTEGER NOT NULL,ip TEXT)');
   const columns=db.prepare('PRAGMA table_info(leads)').all().map(column=>column.name);
   const addColumn=(name,definition)=>{if(!columns.includes(name))db.exec('ALTER TABLE leads ADD COLUMN '+name+' '+definition);};
@@ -55,6 +56,8 @@ function createLeadService(db){
     if(name.length<2||name.length>120||!(validEmail||reachableByPhone)||!city||city.length>120)throw fail('Informe nome, e-mail (ou WhatsApp) e cidade válidos.');
     const id=crypto.randomUUID(),protocol=(company==='gotex'?'GT':'PS')+'-'+new Date().getFullYear()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase(),now=Date.now();
     db.prepare("INSERT INTO leads(id,name,email,phone,city,state,region,responsible_company,responsible_cnpj,ev_count,ev_km_month,company,service,notes,source,protocol,created_at,ip,status,history,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'NEW','[]',?)").run(id,name,email,phone,city,state||null,region||null,responsibleCompany||null,responsibleCnpj||null,evCount||null,evCount?evKm:null,company,service||null,notes||null,source,protocol,now,ip,now);
+    // O aviso corre depois da resposta e nunca rejeita: falha no email/WhatsApp não afeta o lead gravado.
+    if(notifier)setImmediate(()=>notifier.notify({protocol,name,email,phone,city,state,region,service}));
     return {id,protocol};
   }
 
