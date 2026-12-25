@@ -36,14 +36,14 @@ test('aviso de lead: canal sem chave fica desligado',async()=>{
 
 test('aviso de lead: falha ou demora num canal não impede os outros e nunca rejeita',async()=>{
   const logs=[],{calls,fetchImpl}=recorder((url,{signal})=>{
-    if(url.includes('resend'))return {ok:false,status:500};
+    if(url.includes('resend'))return {ok:false,status:403,text:async()=>'{"message":"domain not verified"}'};
     if(url.includes('phone=%2B5548'))return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason)));
     return {ok:true,status:200};
   });
   await createLeadNotifier({env,fetchImpl,log:line=>logs.push(line),timeoutMs:50}).notify(lead(''));
   assert.equal(calls.length,3);
   assert.equal(logs.length,2);
-  assert.ok(logs.some(line=>/email falhou para PS-2026-ABC123: Resend respondeu 500/.test(line)));
+  assert.ok(logs.some(line=>/email falhou para PS-2026-ABC123: Resend respondeu 403: .*domain not verified/.test(line)));
   assert.ok(logs.some(line=>/whatsapp SC falhou/.test(line)));
 });
 

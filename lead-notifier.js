@@ -4,6 +4,8 @@
 const REGIONS=['SC','MG'];
 
 const text=value=>String(value??'').trim();
+// Erro HTTP com o motivo devolvido pelo serviço (ex.: domínio não verificado no Resend), curto, para o log.
+const httpError=async(service,response)=>new Error(service+' respondeu '+response.status+': '+(await response.text().catch(()=>'')).replace(/\s+/g,' ').slice(0,300));
 // "48991601152" ou "5548991601152" -> "+5548991601152".
 const intlPhone=value=>{const digits=text(value).replace(/\D/g,'');return digits?'+'+(digits.startsWith('55')&&digits.length>=12?digits:'55'+digits):'';};
 
@@ -14,7 +16,7 @@ const whatsappTransports={
   async callmebot({phone,apiKey},message,{fetchImpl,signal}){
     const url='https://api.callmebot.com/whatsapp.php?phone='+encodeURIComponent(phone)+'&text='+encodeURIComponent(message)+'&apikey='+encodeURIComponent(apiKey);
     const response=await fetchImpl(url,{signal});
-    if(!response.ok)throw new Error('CallMeBot respondeu '+response.status);
+    if(!response.ok)throw await httpError('CallMeBot',response);
   }
 };
 
@@ -56,7 +58,7 @@ function createLeadNotifier({env=process.env,fetchImpl=(...args)=>fetch(...args)
       const response=await fetchImpl('https://api.resend.com/emails',{method:'POST',signal,
         headers:{'Authorization':'Bearer '+email.apiKey,'Content-Type':'application/json'},
         body:JSON.stringify({from:email.from,to:email.to,subject:'Novo lead '+lead.protocol+(lead.region?' · '+lead.region:''),text:message})});
-      if(!response.ok)throw new Error('Resend respondeu '+response.status);
+      if(!response.ok)throw await httpError('Resend',response);
     }));
     // SC ou MG vai para a praça; vazio ou outra UF vai para as duas.
     const state=text(lead.state).toUpperCase(),targets=REGIONS.includes(state)?[state]:REGIONS;
