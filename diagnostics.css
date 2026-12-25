@@ -37,3 +37,4 @@
 .lead-history strong{display:block;font-size:12px}
 .lead-history p{margin:5px 0;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .lead-history small{color:var(--muted);font-size:10px}
+.lead-bulk{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0 0 12px;color:var(--muted);font-size:12px}.lead-check{width:34px;text-align:center}.lead-check input{width:16px;height:16px;cursor:pointer}.lead-delete{color:#b3261e;border-color:#e8b4ae}.lead-delete:disabled{opacity:.5;cursor:not-allowed}

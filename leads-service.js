@@ -2,6 +2,7 @@ const crypto=require('node:crypto');
 
 const LEAD_STATUSES=['NEW','CONTACTED','QUALIFIED','PROPOSAL_SENT','WON','LOST'];
 const COMPANIES=['portico','gotex'];
+const OLD_LEAD_DAYS=90;
 
 // notifier: opcional (lead-notifier.js). Avisa do lead novo depois de gravado, sem atrasar a resposta.
 function createLeadService(db,{notifier}={}){
@@ -61,7 +62,7 @@ function createLeadService(db,{notifier}={}){
     return {id,protocol};
   }
 
-  function list(user,{status,company,q,electricVehicle,page,pageSize}={}){
+  function list(user,{status,company,q,electricVehicle,cleanup,page,pageSize}={}){
     const where=[],params=[];
     if(user.role!=='admin'){where.push('(assigned_to IS NULL OR assigned_to=?)');params.push(user.id);}
     if(status){
@@ -70,6 +71,9 @@ function createLeadService(db,{notifier}={}){
     }
     if(company&&COMPANIES.includes(company)){where.push('company=?');params.push(company);}
     if(electricVehicle==='1')where.push('ev_count>0');
+    // Atalhos de limpeza: só filtram; apagar continua a exigir seleção manual.
+    if(cleanup==='test')where.push("name LIKE '%TESTE%'");
+    if(cleanup==='old'){where.push('created_at<?');params.push(Date.now()-OLD_LEAD_DAYS*86400000);}
     if(q){const term='%'+String(q).trim().slice(0,120)+'%';where.push('(name LIKE ? OR email LIKE ? OR phone LIKE ? OR protocol LIKE ? OR city LIKE ? OR region LIKE ?)');params.push(term,term,term,term,term,term);}
     const clause=where.length?' WHERE '+where.join(' AND '):'';
     const size=Math.min(50,Math.max(1,Number(pageSize)||10)),current=Math.max(1,Number(page)||1);
@@ -111,7 +115,26 @@ function createLeadService(db,{notifier}={}){
     return get(id,{role:'admin'});
   }
 
-  return {create,list,get,update};
+  // Só administradores. Tudo ou nada: se algum id não existe, não apaga nenhum.
+  // Não há tabelas ligadas a leads (o histórico vive na coluna history), por isso não ficam órfãos.
+  function remove(ids,user){
+    if(user.role!=='admin')throw fail('Acesso exclusivo do administrador.',403);
+    if(!Array.isArray(ids)||!ids.length||ids.length>100||ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9-]{1,64}$/.test(id)))throw fail('Selecione entre 1 e 100 leads.');
+    const unique=[...new Set(ids)],find=db.prepare('SELECT id,protocol FROM leads WHERE id=?'),del=db.prepare('DELETE FROM leads WHERE id=?');
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      const rows=unique.map(id=>find.get(id));
+      if(rows.some(row=>!row))throw fail('Lead não encontrado.',404);
+      for(const row of rows)del.run(row.id);
+      db.exec('COMMIT');
+      const deleted=rows.map(row=>({id:row.id,protocol:row.protocol}));
+      // Registo sem dados pessoais do lead: quem, quando, protocolo e id.
+      console.info('[leads] apagados',JSON.stringify({by:user.id,at:new Date().toISOString(),leads:deleted}));
+      return {deleted:deleted.length,items:deleted};
+    }catch(error){if(db.isTransaction)db.exec('ROLLBACK');throw error;}
+  }
+
+  return {create,list,get,update,remove};
 }
 
 module.exports={createLeadService,LEAD_STATUSES};

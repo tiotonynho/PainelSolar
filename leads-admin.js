@@ -4,7 +4,9 @@
   const api=SolarApi.createClient(),$=selector=>document.querySelector(selector);
   const labels={NEW:'Novo',CONTACTED:'Em contato',QUALIFIED:'Qualificado',PROPOSAL_SENT:'Proposta enviada',WON:'Fechado',LOST:'Perdido'};
   const companies={portico:'Pórtico Solar',gotex:'GoTex'};
-  let page=1,selected=null,users=[];
+  let page=1,selected=null,users=[],items=[];
+  const checked=new Set();
+  const isAdmin=()=>me()?.role==='admin';
   const date=value=>value?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(value)):'—';
   const node=(tag,text,className)=>{const item=document.createElement(tag);if(text!==undefined)item.textContent=text;if(className)item.className=className;return item;};
   const message=value=>{$('#leadListMessage').textContent=value||'';};
@@ -32,14 +34,38 @@
     if(lead.electricVehicles){const tag=node('span','⚡ Carro elétrico','lead-ev-tag');tag.title=evText(lead);contact.append(' ',tag);}
     tr.append(node('td',lead.protocol),contact,node('td',place(lead)),node('td',date(lead.createdAt)));
     const status=node('td');status.append(badge(lead.status));tr.append(status);
+    if(isAdmin()){
+      const cell=node('td',undefined,'lead-check'),box=node('input');box.type='checkbox';box.checked=checked.has(lead.id);box.setAttribute('aria-label','Selecionar '+lead.protocol);
+      cell.onclick=event=>event.stopPropagation();box.onchange=()=>{box.checked?checked.add(lead.id):checked.delete(lead.id);updateBulk();};
+      cell.append(box);tr.append(cell);
+    }
     tr.onclick=()=>loadDetail(lead.id);tr.onkeydown=event=>{if(event.key==='Enter')loadDetail(lead.id);};
     return tr;
+  }
+  function updateBulk(){
+    document.querySelectorAll('#leads [data-admin-only]').forEach(item=>{item.hidden=!isAdmin();});
+    $('#leadBulk').hidden=!isAdmin();
+    $('#leadSelectedCount').textContent=checked.size===1?'1 selecionado':checked.size+' selecionados';
+    $('#leadDeleteSelected').disabled=!checked.size;
+    $('#leadSelectAll').checked=items.length>0&&items.every(lead=>checked.has(lead.id));
+  }
+  // Apaga só o que foi escolhido à mão; o servidor volta a verificar se é administrador.
+  async function removeLeads(ids,feedback){
+    const count=ids.length;
+    if(!count||!confirm(`Apagar ${count} ${count===1?'lead':'leads'}? Esta ação não pode ser desfeita.`))return;
+    try{
+      await api('admin/leads',{method:'DELETE',body:JSON.stringify({ids})});
+      ids.forEach(id=>checked.delete(id));
+      if(ids.includes(selected)){selected=null;$('#leadDetailPanel').replaceChildren(node('p','Lead apagado.','diagnostic-message'));}
+      await loadList();message(`${count} ${count===1?'lead apagado':'leads apagados'}.`);
+    }catch(error){feedback(error.message);}
   }
   async function loadList(){
     if(!me()||me().mustChangePassword)return;
     try{
       const result=await api('admin/leads?'+new URLSearchParams({...filters(),page,pageSize:10}));
-      $('#leadRows').replaceChildren(...result.items.map(row));
+      items=result.items;
+      $('#leadRows').replaceChildren(...result.items.map(row));updateBulk();
       $('#leadPage').textContent=`Página ${result.total?result.page:1} · ${result.total} registro(s)`;
       $('#leadPrev').disabled=result.page<=1;$('#leadNext').disabled=result.page*result.pageSize>=result.total;
       message(result.total?'':'Nenhum lead encontrado.');updateBadge(result.newCount);
@@ -104,6 +130,7 @@
     const quote=node('button','Criar orçamento','ghost');quote.type='button';quote.onclick=()=>startQuoteFromLead(lead);actions.append(quote);
     const feedback=node('p','','diagnostic-message');
     if(me()?.role!=='admin'&&!lead.assignedTo){const take=node('button','Assumir atendimento','ghost');take.type='button';take.onclick=()=>patch(lead,{assignedTo:me().id},feedback);actions.append(take);}
+    if(isAdmin()){const remove=node('button','Apagar','ghost lead-delete');remove.type='button';remove.onclick=()=>removeLeads([lead.id],text=>{feedback.textContent=text;});actions.append(remove);}
     panel.append(actions);
 
     const formBox=node('form',undefined,'diagnostic-review-form');
@@ -136,7 +163,11 @@
     catch(error){message(error.message);}
   }
   async function loadUsers(){if(me()?.role!=='admin'){users=[];return;}try{users=await api('users');}catch{users=[];}}
-  $('#leadFilters').addEventListener('submit',event=>{event.preventDefault();page=1;loadList();});
+  $('#leadFilters').addEventListener('submit',event=>{event.preventDefault();page=1;checked.clear();loadList();});
+  // Atalho de limpeza: mostra todas as situações (fechados e perdidos incluídos).
+  $('#leadFilters [name="cleanup"]').addEventListener('change',event=>{if(event.target.value)$('#leadFilters [name="status"]').value='';});
+  $('#leadSelectAll').onchange=event=>{items.forEach(lead=>event.target.checked?checked.add(lead.id):checked.delete(lead.id));$('#leadRows').replaceChildren(...items.map(row));updateBulk();};
+  $('#leadDeleteSelected').onclick=()=>removeLeads([...checked],message);
   $('#leadPrev').onclick=()=>{page=Math.max(1,page-1);loadList();};
   $('#leadNext').onclick=()=>{page++;loadList();};
   $('#leadRefresh').onclick=loadList;
