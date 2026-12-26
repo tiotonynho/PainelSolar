@@ -171,7 +171,9 @@ Confira principalmente:
 - `SIMULADOR_SC_WHATSAPP` e `SIMULADOR_MG_WHATSAPP`: os números que recebem as mensagens de cada praça, com DDD (SC `48991601152`, Sul de Minas `35984092508`).
 - Custo do kit, imposto, tarifas e Fio B: já vêm com os valores aprovados para as duas praças. Revise os valores de cada distribuidora a cada reajuste: Cemig em maio e Celesc em agosto (veja "Distribuidoras e Fio B" no README principal).
 - `PUBLIC_URL=https://painelsolarbr.com.br`: o domínio do site. É o único lugar onde ele é definido. Se um dia mudar, rode `bash /opt/solarpro/app/deploy/configurar-caddy.sh` e `systemctl restart solarpro`.
-- `PUBLIC_FEATURES=simulador`: deixa público só o simulador (a raiz `/` leva para `/simular`). Para enviar **links de proposta e contrato** aos clientes por este servidor, troque por `PUBLIC_FEATURES=simulador,cliente`.
+- `PUBLIC_FEATURES=simulador,cliente`: deixa públicos o simulador (a raiz `/` leva para `/simular`) e os **links de proposta e contrato** enviados aos clientes (`/cliente.html#...`). Só com `simulador`, o link que o painel gera abre a página "Não encontrado" para o cliente.
+
+  Servidor instalado antes desta mudança (o arquivo de configuração não é reescrito ao atualizar): edite `/etc/solarpro/solarpro.env`, troque a linha por `PUBLIC_FEATURES=simulador,cliente`, salve e rode `systemctl restart solarpro`. Os links já enviados voltam a funcionar enquanto a proposta não vencer.
 
 Para salvar no `nano`: `Ctrl+O`, `Enter`, depois `Ctrl+X` para sair. As únicas chaves deste arquivo são as do aviso de lead novo (Resend e CallMeBot), que podem ser preenchidas depois: veja "Aviso de lead novo" mais abaixo.
 
