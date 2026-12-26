@@ -78,27 +78,29 @@ function applySecurityHeaders(res,{https=false}={}){
   if(https)res.setHeader('Strict-Transport-Security','max-age=31536000');
 }
 
-// Grupos de páginas públicas. O simulador (/simular, /privacidade e a API do
-// simulador) e a tela de login do painel (/app, cujos dados exigem sessão)
-// estão sempre disponíveis. Os demais grupos são opcionais:
+// Grupos de páginas públicas. Sempre disponíveis: o simulador (/simular,
+// /privacidade e a API do simulador), a tela de login do painel (/app, cujos
+// dados exigem sessão) e o link do cliente (/cliente.html#TOKEN e
+// /api/public/<token>: proposta, aceite e assinatura; cada link só abre a
+// proposta do seu token). Os demais grupos são opcionais:
 //   portal      — /, /portico-solar, /gotex e o formulário de leads
 //   diagnostico — /portico/diagnostico, /gotex/diagnostico e suas APIs
-//   cliente     — /cliente.html#TOKEN: link de proposta, aceite e assinatura
 // PUBLIC_FEATURES ausente ou vazio = todos (compatível com o uso local).
 // Para expor só o simulador use explicitamente PUBLIC_FEATURES=simulador.
-const OPTIONAL_FEATURES=Object.freeze(['portal','diagnostico','cliente']);
+const OPTIONAL_FEATURES=Object.freeze(['portal','diagnostico']);
+// Aceitos por compatibilidade com arquivos de configuração antigos; já são sempre públicos.
+const ALWAYS_PUBLIC=Object.freeze(['simulador','cliente']);
 function parsePublicFeatures(value){
   if(value===undefined||value===null||!String(value).trim())return new Set(OPTIONAL_FEATURES);
   const items=String(value).split(',').map(item=>item.trim().toLowerCase()).filter(Boolean);
-  const unknown=items.filter(item=>item!=='simulador'&&!OPTIONAL_FEATURES.includes(item));
-  if(unknown.length)throw new Error('PUBLIC_FEATURES inválido: '+unknown.join(', ')+'. Use simulador, portal, diagnostico, cliente.');
+  const unknown=items.filter(item=>!ALWAYS_PUBLIC.includes(item)&&!OPTIONAL_FEATURES.includes(item));
+  if(unknown.length)throw new Error('PUBLIC_FEATURES inválido: '+unknown.join(', ')+'. Use simulador, portal, diagnostico.');
   return new Set(items.filter(item=>OPTIONAL_FEATURES.includes(item)));
 }
 
 const FEATURE_FILES=Object.freeze({
   portal:['landing.html','landing.js','portico-solar.html','gotex.html','brand.js'],
-  diagnostico:['portico-diagnostico.html','portico-diagnostico.css','portico-diagnostico.js','gotex-diagnostico.html','gotex-diagnostico.css','gotex-diagnostico.js'],
-  cliente:['cliente.html','cliente.js','cliente.css']
+  diagnostico:['portico-diagnostico.html','portico-diagnostico.css','portico-diagnostico.js','gotex-diagnostico.html','gotex-diagnostico.css','gotex-diagnostico.js']
 });
 
 function fileAllowed(file,features){

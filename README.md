@@ -330,7 +330,7 @@ Os orçamentos salvos, propostas compartilhadas e contratos ficam no SQLite em `
 
 O guia completo para publicar em `painelsolarbr.com.br` (VPS Ubuntu 24.04, Caddy com HTTPS, systemd, firewall e backup diário) está em [`deploy/README.md`](deploy/README.md). Em produção:
 
-- `PUBLIC_FEATURES=simulador` deixa públicos só o `/simular`, a privacidade e a tela de login. Acrescente `cliente`, `portal` ou `diagnostico` para liberar os demais grupos. Ausente ou vazio, tudo fica disponível, como no uso local.
+- `PUBLIC_FEATURES=simulador` deixa públicos só o `/simular`, a privacidade e a tela de login. O link de proposta enviado ao cliente (`/cliente.html#...` e a API dele) é sempre público: cada link só abre a proposta do seu token. Acrescente `portal` ou `diagnostico` para liberar os demais grupos. Ausente ou vazio, tudo fica disponível, como no uso local.
 - `TRUST_PROXY=127.0.0.1,::1` faz o servidor aceitar `X-Forwarded-For` e `X-Forwarded-Proto` apenas do Caddy local. Assim o limite por IP usa o IP real do visitante e o cookie recebe `Secure` sob HTTPS.
 - O primeiro administrador é criado no servidor com `node deploy/criar-admin.js`. A configuração inicial pelo navegador fica bloqueada com `PUBLIC_URL` definido ou quando o pedido chega por proxy.
 - Todas as respostas levam Content-Security-Policy (`script-src 'self'`, `frame-ancestors 'none'`), `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` e, sob HTTPS, HSTS.

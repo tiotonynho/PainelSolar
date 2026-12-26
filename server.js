@@ -197,7 +197,6 @@ function createServer({dataDir=path.join(__dirname,'.data'),publicUrl=process.en
         return reply(result.duplicate?200:201,{protocol:result.record.protocol,status:result.record.status,receivedAt:result.record.receivedAt,duplicate:result.duplicate});
       }
       if(route.startsWith('/api/public/')){
-        if(!features.has('cliente'))throw notFound();
         const [,token,action]=route.match(/^\/api\/public\/([A-Za-z0-9_-]{43})(?:\/(accept|sign))?$/)||[];
         if(!token)throw fail('Link inválido.',404);
         const row=db.prepare('SELECT body,owner_id FROM records WHERE token=?').get(hash(token));
