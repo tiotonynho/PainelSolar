@@ -35,6 +35,7 @@
     set('#cProjectLead',services?'Serviços orçados para a sua instalação.':'Dimensionamento desenvolvido a partir do seu consumo e do potencial solar da região.');
     set('#cClient',p.clientName);
     set('#cAddress',[p.address,[p.city,p.state].filter(Boolean).join('/')].filter(Boolean).join(', '));
+    const footer=PricingConfig.proposalFooter(p.state);set('#cFooterCompany',footer.company);set('#cFooterContact',footer.contact);
     set('#cInstallation',p.installation||'Não informada');
     set('#cConnection',p.connection?'Ligação '+p.connection.toLowerCase():'');
 

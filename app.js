@@ -343,6 +343,7 @@ function buildProposal(r,{notify=true,issuedAt}={}){
   document.querySelector('#pSavingsCover').textContent=servicesQuote?money(r.investment):money(r.annualSavings);
   document.querySelector('#pClient').textContent=r.clientName;
   document.querySelector('#pAddress').textContent=`${r.address}, ${r.city}/${r.state}`;
+  const footer=PricingConfig.proposalFooter(r.state);document.querySelector('#pFooterCompany').textContent=footer.company;document.querySelector('#pFooterContact').textContent=footer.contact;
   document.querySelector('#pInstallation').textContent=r.installation||'Não informada';
   document.querySelector('#pConnection').textContent=`Ligação ${connection.toLowerCase()}`;
   document.querySelector('#pPower').textContent=`${number(r.installedKwp)} kWp`;
