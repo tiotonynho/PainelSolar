@@ -38,11 +38,12 @@ test('IP real só vem de X-Forwarded-For quando a conexão é do proxy confiáve
   assert.equal(proxy.forwardedProto(fakeReq('127.0.0.1',{'x-forwarded-proto':'https'})),'https');
   assert.throws(()=>Security.parsePublicFeatures('simulador,painel'),/PUBLIC_FEATURES/);
   assert.deepEqual([...Security.parsePublicFeatures('simulador')],[]);
-  assert.deepEqual([...Security.parsePublicFeatures(undefined)].sort(),['cliente','diagnostico','portal']);
-  assert.deepEqual([...Security.parsePublicFeatures('')].sort(),['cliente','diagnostico','portal'],'vazio (.env.example copiado) mantém o comportamento local');
+  assert.deepEqual([...Security.parsePublicFeatures('simulador,cliente')],[],'cliente antigo no .env continua aceito');
+  assert.deepEqual([...Security.parsePublicFeatures(undefined)].sort(),['diagnostico','portal']);
+  assert.deepEqual([...Security.parsePublicFeatures('')].sort(),['diagnostico','portal'],'vazio (.env.example copiado) mantém o comportamento local');
 });
 
-test('produção com PUBLIC_FEATURES=simulador expõe só o simulador e a tela de login',async t=>{
+test('produção com PUBLIC_FEATURES=simulador expõe só o simulador, a tela de login e o link do cliente',async t=>{
   const {request}=await start(t,{publicUrl:'https://simular.example.com',trustProxy:'127.0.0.1',publicFeatures:'simulador',simulatorConfig:Simulator.loadSimulatorConfig({})});
   const page=await request('/simular');
   assert.equal(page.status,200);
@@ -58,11 +59,14 @@ test('produção com PUBLIC_FEATURES=simulador expõe só o simulador e a tela d
   const head=await request('/',{method:'HEAD'});
   assert.equal(head.status,302,'HEAD também redireciona');
   assert.equal((await request('/simular',{method:'HEAD'})).status,200);
-  for(const file of ['/landing.html','/portico-solar','/gotex','/brand.js','/cliente.html','/cliente.js','/portico/diagnostico','/gotex/diagnostico','/portico-diagnostico.js','/.env','/.data/contracts.sqlite','/server.js','/../server.js'])assert.equal((await request(file)).status,404,file);
+  for(const file of ['/landing.html','/portico-solar','/gotex','/brand.js','/portico/diagnostico','/gotex/diagnostico','/portico-diagnostico.js','/.env','/.data/contracts.sqlite','/server.js','/../server.js'])assert.equal((await request(file)).status,404,file);
   assert.equal((await request('/api/leads',{method:'POST',data:{name:'Spam',email:'a@b.co',city:'X',company:'portico'}})).status,404);
   assert.equal((await request('/api/public/diagnostics',{method:'POST',data:{}})).status,404);
   assert.equal((await request('/api/public/diagnostics/config')).status,404);
-  assert.equal((await request('/api/public/'+'a'.repeat(43))).status,404);
+  for(const file of ['/cliente.html','/cliente.js','/cliente.css'])assert.equal((await request(file)).status,200,'link do cliente sempre público: '+file);
+  const unknownLink=await request('/api/public/'+'a'.repeat(43));
+  assert.equal(unknownLink.status,404);assert.equal(unknownLink.data.error,'Link não encontrado.','API do cliente responde, mas só com token válido');
+  assert.equal((await request('/api/public/curto')).status,404);
   for(const [route,method] of [['/api/admin/leads','GET'],['/api/admin/leads/x','PATCH'],['/api/records','GET'],['/api/records','POST'],['/api/users','GET'],['/api/users','POST'],['/api/admin/diagnostics','GET'],['/api/admin/commercial-config','GET'],['/api/admin/kits','GET'],['/api/admin/suppliers','GET'],['/api/solar/hsp?state=SC&city=Palhoça','GET'],['/api/auth/me','GET'],['/api/records/test','DELETE']]){
     assert.equal((await request(route,{method,data:method==='GET'?undefined:{}})).status,401,method+' '+route);
   }
