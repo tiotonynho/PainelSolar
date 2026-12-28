@@ -26,6 +26,7 @@
     set('#cSystemBadge',services?'Serviços solares':p.hybrid?'Sistema híbrido com baterias':'Sistema conectado à rede');
     $('#cCoverTitle').innerHTML=services?'Serviços solares.<br>Execução com clareza.':'Energia limpa.<br>Economia de verdade.';
     set('#cClientCover',p.clientName);
+    if(p.clientName)document.title=p.clientName; // nome do PDF ao guardar
     set('#cCoverFirstLabel',services?'Tipo de proposta':'Potência do sistema');
     set('#cCoverFirst',services?'Serviços':number(p.installedKwp)+' kWp');
     set('#cCoverSecondLabel',services?'Valor dos serviços':'Economia no 1º ano');
