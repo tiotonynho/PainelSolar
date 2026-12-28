@@ -2,8 +2,8 @@ const test=require('node:test');const assert=require('node:assert/strict');const
 const {proposalFooter}=require('../pricing-config');
 const read=file=>fs.readFileSync(path.join(__dirname,'..',file),'utf8');
 
-test('rodapé da proposta de MG: Pórtico em Alfenas, email GoTex, telefone de MG',()=>{
-  assert.deepEqual(proposalFooter('MG'),{company:'Pórtico Solar Energy - Alfenas-MG',contact:'gotextecnologia@gmail.com • (35) 98409-2508'});
+test('rodapé da proposta de MG: Pórtico em Alfenas, email da Pórtico, telefone de MG',()=>{
+  assert.deepEqual(proposalFooter('MG'),{company:'Pórtico Solar Energy - Alfenas-MG',contact:'porticosolar@gmail.com • (35) 98409-2508'});
 });
 
 test('rodapé da proposta de SC: GoTex em Biguaçu, email GoTex, telefone de SC',()=>{
