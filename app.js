@@ -82,7 +82,9 @@ function setupLocalities(){
   field('city').addEventListener('change',updateSolarHsp);
 }
 
+const defaultTitle=document.title;
 function showView(id){
+  if(id!=='proposal')document.title=defaultTitle;
   document.body.dataset.print=id==='contract'?'contract':'proposal';
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active-view'));
   document.querySelector(`#${id}`).classList.add('active-view');
@@ -336,6 +338,7 @@ function buildProposal(r,{notify=true,issuedAt}={}){
   const servicesQuote=r.quoteType==='services'||r.servicesQuote;
   document.querySelector('#pDate').textContent=date;
   document.querySelector('#pClientCover').textContent=r.clientName;
+  document.title=r.clientName||defaultTitle; // nome do PDF ao guardar (Chrome/Safari usam o título)
   document.querySelector('.cover-copy h2').innerHTML=servicesQuote?'Servi\u00e7os solares.<br>Execu\u00e7\u00e3o com clareza.':'Energia limpa.<br>Economia de verdade.';
   document.querySelector('#pPowerCover').previousElementSibling.textContent=servicesQuote?'Tipo de proposta':'Pot\u00eancia do sistema';
   document.querySelector('#pPowerCover').textContent=servicesQuote?'Servi\u00e7os':`${number(r.installedKwp)} kWp`;
