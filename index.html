@@ -92,11 +92,11 @@
             <div class="wide field-section"><h3>01 / Equipamentos do projeto</h3><p>Informe marca e modelo conforme o orçamento do fornecedor.</p></div>
             <label class="wide quote-type-field" hidden>Tipo de orçamento<select name="quoteType"><option value="system" selected>Sistema fotovoltaico</option><option value="services">Serviços avulsos</option></select></label>
             <label class="wide">Tipo de sistema<select name="systemType"><option value="grid">Conectado à rede (on-grid)</option><option value="hybrid">Híbrido com baterias</option></select></label>
-            <label>Marca dos módulos<input name="moduleBrand" list="moduleBrands" placeholder="Selecione ou digite" required></label>
-            <datalist id="moduleBrands"><option value="Canadian Solar"><option value="JA Solar"><option value="Jinko Solar"><option value="LONGi"><option value="Trina Solar"></datalist>
+            <label>Marca dos módulos<select data-fills="moduleBrand" aria-label="Marca dos módulos: escolher da lista"><option value="">Selecione da lista…</option><option>Canadian Solar</option><option>JA Solar</option><option>Jinko Solar</option><option>LONGi</option><option>Trina Solar</option><option value="__outra">Outra marca (digitar)</option></select><input name="moduleBrand" list="moduleBrands" placeholder="Ou digite a marca" required></label>
+            <datalist id="moduleBrands"><option>Canadian Solar</option><option>JA Solar</option><option>Jinko Solar</option><option>LONGi</option><option>Trina Solar</option></datalist>
             <label>Modelo dos módulos<input name="moduleModel" placeholder="Código do fabricante" required></label>
-            <label>Marca do inversor<input name="inverterBrand" list="inverterBrands" placeholder="Selecione ou digite" required></label>
-            <datalist id="inverterBrands"><option value="Deye"><option value="Growatt"><option value="GoodWe"><option value="Solis"><option value="Sungrow"><option value="Hoymiles"></datalist>
+            <label>Marca do inversor<select data-fills="inverterBrand" aria-label="Marca do inversor: escolher da lista"><option value="">Selecione da lista…</option><option>Deye</option><option>Growatt</option><option>GoodWe</option><option>Solis</option><option>Sungrow</option><option>Hoymiles</option><option value="__outra">Outra marca (digitar)</option></select><input name="inverterBrand" list="inverterBrands" placeholder="Ou digite a marca" required></label>
+            <datalist id="inverterBrands"><option>Deye</option><option>Growatt</option><option>GoodWe</option><option>Solis</option><option>Sungrow</option><option>Hoymiles</option></datalist>
             <label>Modelo do inversor<input name="inverterModel" placeholder="Código do fabricante" required></label>
             <label>Tecnologia do inversor<select name="inverterType"><option value="string">Inversor string</option><option value="micro">Microinversor</option><option value="hybrid" disabled>Inversor híbrido</option></select></label>
             <label>Potência por inversor (kW)<input name="inverterPower" type="number" min="0.01" step="0.01" value="3" required></label>
