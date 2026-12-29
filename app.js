@@ -303,6 +303,7 @@ function restoreQuoteForm(proposal){
   activeMonthlyHsp=Array.isArray(proposal.solarProfile)&&proposal.solarProfile.length===12?[...proposal.solarProfile]:[...SolarSizingEngine.DEFAULT_MONTHLY_HSP];
   hspSourceLabel=proposal.hspSource||'Valor salvo no orçamento';
   if(proposal.kitCost===undefined)field('kitCost').value=proposal.pricingSnapshot?.equipmentCostCents!==null&&proposal.pricingSnapshot?.equipmentCostCents!==undefined?proposal.pricingSnapshot.equipmentCostCents/100:'';
+  document.querySelectorAll('select[data-fills]').forEach(syncBrandPicker);
   syncQuoteType();showQuoteForm();setStep(1);updateAverage();
   setHspStatus('Dados recuperados do orçamento salvo.');showView('quote');
 }
@@ -489,6 +490,13 @@ field('hsp').addEventListener('input',()=>{hspSourceLabel='Valor editado manualm
 form.addEventListener('submit',event=>event.preventDefault());
 form.addEventListener('input',()=>{updateInvestmentPreview();updateDimensioningPreview();});
 form.addEventListener('change',()=>{updateInvestmentPreview();updateDimensioningPreview();});
+// <datalist> não abre lista no Chrome Android/Safari iOS: o <select> nativo escolhe a marca e o campo de texto guarda o valor (aceita marca fora da lista).
+function syncBrandPicker(select){const value=field(select.dataset.fills).value.trim();select.value=[...select.options].some(option=>option.value===value)?value:(value?'__outra':'');}
+document.querySelectorAll('select[data-fills]').forEach(select=>{
+  const input=field(select.dataset.fills);
+  select.addEventListener('change',()=>{if(select.value==='__outra'){input.value='';input.focus();}else input.value=select.value;});
+  input.addEventListener('input',()=>syncBrandPicker(select));
+});
 window.addEventListener('authchanged',async event=>{
   if(!solarApi||!event.detail)return;
   try{activeCommercialConfig=await solarApi('commercial-config/active');}catch(error){activeCommercialConfig=null;}
